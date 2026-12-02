@@ -1,8 +1,7 @@
 /**
- * 跨平台适配层：无缝兼容「微信小游戏真机/开发者工具（含开放数据域好友榜）」与「电脑浏览器本地预览」
+ * 跨平台适配层（纯单机合规版）：兼容「微信小游戏真机/开发者工具」与「电脑浏览器本地预览」
+ * 不调用任何用户信息或好友关系隐私接口，100% 符合微信单机小游戏审核规范。
  */
-
-import { CLOUD_SCORE_KEY } from './config.js';
 
 const SHARE_ENTRY_SCENES = new Set([1007, 1008, 1044, 1154, 1155]);
 
@@ -11,8 +10,6 @@ export class PlatformAdapter {
     this.isWeChat = typeof wx !== 'undefined' && typeof wx.createCanvas === 'function';
     this.canvas = null;
     this.ctx = null;
-    this.sharedCanvas = null;
-    this.openDataContext = null;
     this.width = 390;
     this.height = 844;
     this.dpr = 2;
@@ -85,18 +82,6 @@ export class PlatformAdapter {
     this.ctx = this.canvas.getContext('2d');
     this.ctx.scale(this.dpr, this.dpr);
 
-    // 初始化微信开放数据域共享画布（用于好友排行榜）
-    if (typeof wx.getOpenDataContext === 'function') {
-      try {
-        this.openDataContext = wx.getOpenDataContext();
-        this.sharedCanvas = this.openDataContext.canvas;
-        this.syncSharedCanvasSize(this.width - 48, Math.max(300, this.height - 280));
-      } catch (e) {
-        this.openDataContext = null;
-        this.sharedCanvas = null;
-      }
-    }
-
     wx.onTouchStart((res) => {
       const t = res.changedTouches && res.changedTouches[0];
       if (!t) return;
@@ -113,11 +98,10 @@ export class PlatformAdapter {
       this._emit('end', t.clientX, t.clientY);
     });
 
-    // 生命周期监听：区分「退出重进 / 点好友分享卡片进入」与「游戏内点分享 / 看广告 / 授权返回」
+    // 生命周期监听：区分「退出重进 / 点好友分享卡片进入」与「游戏内点分享 / 看广告返回」
     if (typeof wx.onHide === 'function') {
       wx.onHide(() => {
         this._hasHidden = true;
-        // 若超过 4 秒才切到后台，说明不是刚才那次分享/弹窗触发的，视为正常退出
         if (this._ignoreNextShowReset && Date.now() - this._overlayActionStartedAt > 4000) {
           this._clearInternalOverlayFlag();
         }
@@ -247,8 +231,7 @@ export class PlatformAdapter {
   }
 
   /**
-   * 标记即将触发游戏内系统弹层（分享选人 / 激励广告 / 权限弹窗 / 设置页），
-   * 返回时停留在当前页面而不重置回首页。
+   * 标记即将触发游戏内系统弹层（分享选人 / 激励视频广告），返回时留在原页面不重置回首页
    */
   markInternalOverlayAction() {
     this._ignoreNextShowReset = true;
@@ -320,169 +303,6 @@ export class PlatformAdapter {
       }
     } catch (e) {
       // ignore
-    }
-  }
-
-  /**
-   * 同步开放数据域共享画布尺寸，严格贴合排行榜视口宽高比避免字体拉伸
-   */
-  syncSharedCanvasSize(logicalW, logicalH) {
-    if (!this.sharedCanvas) return;
-    const scale = Math.min(this.dpr || 2, 2);
-    const pw = Math.max(200, Math.round(logicalW * scale));
-    const ph = Math.max(200, Math.round(logicalH * scale));
-    if (this.sharedCanvas.width !== pw || this.sharedCanvas.height !== ph) {
-      this.sharedCanvas.width = pw;
-      this.sharedCanvas.height = ph;
-    }
-  }
-
-  /**
-   * 校验并申请微信隐私协议 + 好友关系授权（scope.WxFriendInteraction）
-   * 注意：仅当用户明确拒绝隐私或好友关系授权时才返回 denied，
-   * 若基础库不支持 wx.authorize 预授权该 scope，则直接放行由 getFriendCloudStorage 原生触发授权弹窗。
-   */
-  ensureFriendRankAccess() {
-    if (!this.isWeChat) {
-      return Promise.resolve({ authorized: true });
-    }
-
-    const isUserDenyErr = (err) => {
-      const msg = String((err && err.errMsg) || '').toLowerCase();
-      return msg.includes('deny') || msg.includes('cancel') || msg.includes('reject') || msg.includes('refuse');
-    };
-
-    const checkScope = () => new Promise((resolve) => {
-      if (typeof wx.getSetting !== 'function') {
-        resolve({ authorized: true });
-        return;
-      }
-      wx.getSetting({
-        success: (res) => {
-          const auth = (res && res.authSetting) || {};
-          const state = auth['scope.WxFriendInteraction'];
-          if (state === true) {
-            resolve({ authorized: true });
-          } else if (state === false) {
-            resolve({ authorized: false, denied: true });
-          } else if (typeof wx.authorize === 'function') {
-            this.markInternalOverlayAction();
-            wx.authorize({
-              scope: 'scope.WxFriendInteraction',
-              success: () => {
-                this._clearInternalOverlayFlag();
-                resolve({ authorized: true });
-              },
-              fail: (err) => {
-                this._clearInternalOverlayFlag();
-                console.warn('[Platform] authorize WxFriendInteraction fail:', err);
-                if (isUserDenyErr(err)) {
-                  resolve({ authorized: false, denied: true });
-                } else {
-                  // 部分基础库不支持通过 wx.authorize 预申请该 scope，放行由开放数据域原生拉起授权
-                  resolve({ authorized: true });
-                }
-              }
-            });
-          } else {
-            resolve({ authorized: true });
-          }
-        },
-        fail: () => resolve({ authorized: true })
-      });
-    });
-
-    if (typeof wx.requirePrivacyAuthorize === 'function') {
-      return new Promise((resolve) => {
-        this.markInternalOverlayAction();
-        wx.requirePrivacyAuthorize({
-          success: () => {
-            this._clearInternalOverlayFlag();
-            checkScope().then(resolve);
-          },
-          fail: (err) => {
-            this._clearInternalOverlayFlag();
-            console.warn('[Platform] requirePrivacyAuthorize fail:', err);
-            if (isUserDenyErr(err)) {
-              resolve({ authorized: false, privacyRejected: true });
-            } else {
-              checkScope().then(resolve);
-            }
-          }
-        });
-      });
-    }
-
-    return checkScope();
-  }
-
-  /**
-   * 引导用户前往小程序设置页开启「微信朋友信息」权限
-   */
-  openFriendRankSetting() {
-    if (!this.isWeChat || typeof wx.openSetting !== 'function') {
-      return Promise.resolve({ authorized: false });
-    }
-    return new Promise((resolve) => {
-      this.markInternalOverlayAction();
-      wx.openSetting({
-        success: (res) => {
-          const auth = (res && res.authSetting) || {};
-          resolve({ authorized: Boolean(auth['scope.WxFriendInteraction']) });
-        },
-        fail: () => resolve({ authorized: false })
-      });
-    });
-  }
-
-  /**
-   * 将最高分上报至微信好友排行榜托管数据
-   */
-  submitCloudScore(score) {
-    const safeScore = Math.max(0, Math.round(Number(score) || 0));
-    if (!this.isWeChat || typeof wx.setUserCloudStorage !== 'function') {
-      return Promise.resolve({ ok: false, unsupported: true });
-    }
-    return new Promise((resolve) => {
-      try {
-        wx.setUserCloudStorage({
-          KVDataList: [
-            {
-              key: CLOUD_SCORE_KEY,
-              value: JSON.stringify({
-                wxgame: {
-                  score: safeScore,
-                  update_time: Math.floor(Date.now() / 1000)
-                }
-              })
-            }
-          ],
-          success: () => resolve({ ok: true }),
-          fail: (err) => {
-            console.warn('[Platform] setUserCloudStorage failed:', err);
-            resolve({ ok: false, err });
-          }
-        });
-      } catch (e) {
-        console.warn('[Platform] setUserCloudStorage exception:', e);
-        resolve({ ok: false, err: e });
-      }
-    });
-  }
-
-  /**
-   * 通知开放数据域刷新好友排行榜
-   */
-  requestOpenDataRank(payload = {}) {
-    if (this.openDataContext && typeof this.openDataContext.postMessage === 'function') {
-      try {
-        this.openDataContext.postMessage({
-          type: 'SHOW_RANK',
-          ...payload
-        });
-      } catch (e) {
-        // ignore
-      }
     }
   }
 

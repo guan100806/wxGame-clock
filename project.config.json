@@ -21,6 +21,10 @@
       {
         "value": "miniprogram",
         "type": "folder"
+      },
+      {
+        "value": "src/openDataContext",
+        "type": "folder"
       }
     ],
     "include": []

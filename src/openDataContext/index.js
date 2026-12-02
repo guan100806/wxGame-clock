@@ -335,14 +335,12 @@ function fetchAndRender(selfScore = 0) {
         const fallback = buildFallbackSelfEntry();
         cachedFriends = fallback ? [fallback] : [];
         const msg = (err && err.errMsg) ? String(err.errMsg).toLowerCase() : '';
-        if (msg.includes('privacy')) {
-          lastFooterHint = '后台隐私指引未声明「微信朋友信息」，审核生效后即可查看好友榜';
-        } else if (msg.includes('auth') || msg.includes('deny')) {
+        if (msg.includes('auth') || msg.includes('deny')) {
           lastFooterHint = '暂未获得微信好友关系权限，开启后即可查看好友排名';
         } else {
           lastFooterHint = fallback
-            ? '好友榜单暂未拉取到数据，快邀请好友一起来玩吧！'
-            : '暂未拉取到好友成绩，快去邀请好友比拼吧！';
+            ? '快去邀请微信好友一起来冲榜比拼吧！'
+            : '暂无好友成绩，快去邀请好友比拼吧！';
         }
         renderList(cachedFriends, lastFooterHint);
       }
