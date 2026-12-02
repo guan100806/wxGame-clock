@@ -1,0 +1,57 @@
+page {
+  background: linear-gradient(180deg, #FFF9EF 0%, #FFEAD2 100%);
+  min-height: 100vh;
+  color: #4A3425;
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+  box-sizing: border-box;
+}
+
+view, text, button {
+  box-sizing: border-box;
+}
+
+button::after {
+  border: none;
+}
+
+.candy-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 100% !important;
+  border-radius: 36rpx;
+  font-weight: 800;
+  color: #FFFFFF;
+  line-height: 1.25;
+  padding: 0 24rpx !important;
+  margin: 0 !important;
+  transition: transform 0.08s ease;
+}
+
+.candy-btn:active {
+  transform: translateY(4rpx);
+}
+
+.btn-coral {
+  background: linear-gradient(180deg, #FF7676 0%, #FF5D5D 100%);
+  box-shadow: 0 10rpx 0 #DF4B4B;
+}
+
+.btn-mint {
+  background: linear-gradient(180deg, #43D1BC 0%, #34BFA9 100%);
+  box-shadow: 0 10rpx 0 #239E8C;
+}
+
+.btn-sun {
+  background: linear-gradient(180deg, #FFD257 0%, #FFC033 100%);
+  box-shadow: 0 10rpx 0 #DE9F18;
+  color: #4A3425;
+}
+
+.btn-white {
+  background: #FFFFFF;
+  box-shadow: 0 8rpx 0 #E5D3BE;
+  color: #4A3425;
+  border: 2rpx solid #F0DFCB;
+}

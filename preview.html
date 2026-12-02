@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>停准这一秒 - 微信小游戏 V1.0 本地预览</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
+    }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      padding: 18px;
+      background: linear-gradient(135deg, #f8ece0 0%, #fde2c4 100%);
+      font-family: -apple-system, "PingFang SC", "Helvetica Neue", sans-serif;
+      color: #4a3425;
+    }
+    .phone-frame {
+      padding: 12px;
+      border-radius: 36px;
+      background: #2f2622;
+      box-shadow: 0 20px 50px rgba(84, 52, 28, 0.28);
+    }
+    #gameCanvas {
+      display: block;
+      border-radius: 26px;
+      background: #fff9ef;
+      cursor: pointer;
+      touch-action: none;
+    }
+    .dev-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      justify-content: center;
+      max-width: 430px;
+    }
+    .dev-bar button {
+      border: none;
+      border-radius: 10px;
+      padding: 7px 12px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      background: #ffffff;
+      color: #4a3425;
+      box-shadow: 0 2px 6px rgba(84, 52, 28, 0.12);
+    }
+    .dev-bar button:hover {
+      background: #fff3e2;
+    }
+    .hint {
+      font-size: 12px;
+      color: #8c6e58;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <div class="phone-frame">
+    <canvas id="gameCanvas"></canvas>
+  </div>
+  <div class="dev-bar">
+    <button id="btnJumpChaos">调试：直跳第 12 轮（怪招叠加）</button>
+    <button id="btnEmptyProps">调试：清空道具测试广告</button>
+    <button id="btnResetSave">调试：重置存档</button>
+  </div>
+  <div class="hint">
+    《停准这一秒》V1.0 本地预览（越往后闹钟越怪，超 0.50 秒即结束比总分！）
+  </div>
+
+  <script type="module">
+    import { bootGame } from './src/main.js';
+    import { generateRound } from './src/rounds.js';
+
+    const params = new URLSearchParams(window.location.search);
+    const shot = params.get('shot');
+    if (shot) {
+      document.body.style.display = 'block';
+      document.body.style.minHeight = '0';
+      document.body.style.margin = '0';
+      document.body.style.padding = '0';
+      document.body.style.overflow = 'hidden';
+      document.body.style.background = '#fff9ef';
+      document.querySelector('.phone-frame').style.padding = '0';
+      document.querySelector('.phone-frame').style.borderRadius = '0';
+      document.querySelector('.phone-frame').style.boxShadow = 'none';
+      document.querySelector('.dev-bar').style.display = 'none';
+      document.querySelector('.hint').style.display = 'none';
+      document.getElementById('gameCanvas').style.borderRadius = '0';
+    }
+
+    const canvas = document.getElementById('gameCanvas');
+    const app = bootGame(canvas);
+
+    if (shot) {
+      app.storage.resetAll();
+      if (shot === '01_home') {
+        app.storage.data.bestScore = 650;
+        app.storage.data.bestRound = 12;
+        app.game.goHome();
+      } else if (shot === '02_help') {
+        app.game.goHome();
+        app.game.modal = 'HELP';
+      } else if (shot === '03_round1_ready') {
+        app.game.startNewRun(1);
+        app.game.roundCfg.targetCs = 350;
+      } else if (shot === '04_tweak') {
+        app.game.startNewRun(2);
+        app.game.totalScore = 100;
+        app.game.roundCfg.targetCs = 420;
+        app.game.playPhase = 'TWEAK';
+        app.game.stoppedCs = 417;
+        app.game.clockCsFloat = 417;
+      } else if (shot === '05_chaos_round12') {
+        app.game.startNewRun(18);
+        app.game.roundNum = 12;
+        app.game.totalScore = 650;
+        app.game.roundCfg = generateRound(18);
+        app.game.roundCfg.roundNum = 12;
+        app.game.clockCsFloat = app.game.roundCfg.startCs;
+        app.game.stoppedCs = app.game.roundCfg.startCs;
+      } else if (shot === '06_revive') {
+        app.game.startNewRun(12);
+        app.game.totalScore = 650;
+        app.game.roundCfg.targetCs = 520;
+        app.game.stoppedCs = 582;
+        app.game.playPhase = 'ELIMINATED';
+        app.game.failInfo = { diffCs: 62, absDiffCs: 62, targetCs: 520, stoppedCs: 582 };
+        app.game.modal = 'REVIVE';
+      } else if (shot === '07_gameover') {
+        app.game.startNewRun(13);
+        app.game.totalScore = 760;
+        app.game.perfectsInRun = 5;
+        app.game.roundCfg.targetCs = 610;
+        app.game.stoppedCs = 678;
+        app.game.playPhase = 'ELIMINATED';
+        app.game.failInfo = { diffCs: 68, absDiffCs: 68, targetCs: 610, stoppedCs: 678 };
+        app.game._finishRunAndShowGameOver();
+      } else if (shot === '08_rank') {
+        app.storage.data.bestScore = 760;
+        app.storage.data.bestRound = 12;
+        app.game.goRank();
+      } else if (shot === '09_running') {
+        app.game.startNewRun(4);
+        app.game.roundNum = 4;
+        app.game.totalScore = 250;
+        app.game.roundCfg.targetCs = 480;
+        app.game.playPhase = 'RUNNING';
+        app.game.clockCsFloat = 326;
+        app.game.stoppedCs = 326;
+      } else if (shot === '10_props_supply') {
+        app.game.startNewRun(3);
+        app.game.totalScore = 200;
+        app.game.modal = 'AD_PROMPT';
+      } else if (shot === '11_age_rating') {
+        app.storage.data.bestScore = 650;
+        app.storage.data.bestRound = 12;
+        app.game.goHome();
+        app.game.modal = 'AGE_RATING';
+      }
+      app.game.render();
+    }
+
+    document.getElementById('btnJumpChaos').addEventListener('click', () => {
+      app.game.startNewRun(12);
+      app.game.totalScore = 650;
+      app.game.showToast('调试：已直跳第 12 轮（体验倒计时+忽快忽慢+摇摆！）');
+    });
+
+    document.getElementById('btnEmptyProps').addEventListener('click', () => {
+      app.storage.data.props = { adjust10: 0, adjust1: 0, slow: 0 };
+      app.storage.save();
+      app.game.showToast('已清空道具，点道具即可测试激励视频补给');
+    });
+
+    document.getElementById('btnResetSave').addEventListener('click', () => {
+      app.storage.resetAll();
+      app.game.goHome();
+      app.game.showToast('存档已重置为初始状态');
+    });
+  </script>
+</body>
+</html>

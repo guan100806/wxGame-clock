@@ -1,0 +1,3421 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<title>停准那一秒小游戏 V1.0 - 源程序代码文档</title>
+<style>
+  @page {
+    size: A4 portrait;
+    margin: 0;
+  }
+  * {
+    box-sizing: border-box;
+  }
+  body {
+    margin: 0;
+    padding: 0;
+    background: #ffffff;
+    color: #1a1a1a;
+    font-family: "Menlo", "Monaco", "PingFang SC", "Courier New", monospace;
+  }
+  .page {
+    width: 210mm;
+    height: 297mm;
+    padding: 13mm 14mm 12mm 14mm;
+    page-break-after: always;
+    break-after: page;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .page:last-child {
+    page-break-after: auto;
+    break-after: auto;
+  }
+  .page-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-family: -apple-system, "PingFang SC", "Heiti SC", sans-serif;
+    font-size: 9.5pt;
+    color: #444444;
+    border-bottom: 0.75pt solid #888888;
+    padding-bottom: 4px;
+    margin-bottom: 6px;
+    flex: 0 0 auto;
+  }
+  .code-body {
+    margin: 0;
+    padding: 0;
+    font-size: 8.2pt;
+    line-height: 1.54;
+    white-space: pre;
+    overflow: hidden;
+    flex: 1 1 auto;
+  }
+</style>
+</head>
+<body>
+
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 源程序代码</span>
+    <span>第 1 页 / 共 60 页</span>
+  </header>
+  <pre class="code-body">// ==================== 文件：game.js ====================
+/**
+ * 微信小游戏主入口文件
+ */
+import { bootGame } from &#x27;./src/main.js&#x27;;
+bootGame();
+// ==================== 文件：src/main.js ====================
+/**
+ * 统一启动入口：自动识别微信小游戏环境或浏览器本地预览环境
+ */
+import { PlatformAdapter } from &#x27;./platform.js&#x27;;
+import { StorageManager } from &#x27;./storage.js&#x27;;
+import { AudioManager } from &#x27;./audio.js&#x27;;
+import { AdManager } from &#x27;./ads.js&#x27;;
+import { TimeTapGame } from &#x27;./game.js&#x27;;
+export function bootGame(existingCanvas = null) {
+  const platform = new PlatformAdapter();
+  platform.init(existingCanvas);
+  const storage = new StorageManager(platform);
+  const audio = new AudioManager(platform, storage);
+  const ads = new AdManager(platform);
+  const game = new TimeTapGame(platform, storage, audio, ads);
+  game.start();
+  return { platform, storage, audio, ads, game };
+}
+// ==================== 文件：src/config.js ====================
+/**
+ * 《停准那一秒》无尽积分版全局配置与常量定义
+ * 所有时间判定均以“百分秒（cs，1 cs = 0.01 秒 = 10 毫秒）”为整数单位，避免浮点误差。
+ */
+export const GAME_INFO = {
+  name: &#x27;停准那一秒&#x27;,
+  subtitle: &#x27;无尽卡点冲分 · 越往后越怪！&#x27;,
+  version: &#x27;1.0.0&#x27;,
+  appId: &#x27;wx6cd28fd516dc1052&#x27;
+};
+export const CLOUD_SCORE_KEY = &#x27;diandian_best_score&#x27;;
+/**
+ * 微信流量主广告配置
+ * 开通流量主后：
+ * 1. 将 rewardedVideoAdUnitId / bannerAdUnitId 替换为微信后台申请的真实广告位 ID
+ * 2. 将 enableRealAds 改为 true
+ */
+export const AD_CONFIG = {
+  enableRealAds: false,
+  enableSimAdInPreview: false, // V1.0 过审干净模式：默认关闭模拟广告，走免费补给/免费复活；填写真实 adUnitId 并将 ena
+  rewardedVideoAdUnitId: &#x27;&#x27;,
+  bannerAdUnitId: &#x27;&#x27;,
+  simDurationSec: 2.5,
+  // 每次补给获得的道具大礼包</pre>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 源程序代码</span>
+    <span>第 2 页 / 共 60 页</span>
+  </header>
+  <pre class="code-body">  rewardPack: {
+    adjust10: 3, // ±0.10秒 道具
+    adjust1: 5,  // ±0.01秒 道具
+    slow: 2      // 蜗牛慢放(0.5x) 道具
+  }
+};
+/**
+ * 新手初始赠送道具（跨局持久保留）
+ */
+export const INITIAL_PROPS = {
+  adjust10: 3,
+  adjust1: 5,
+  slow: 3
+};
+/**
+ * 无尽积分版核心判定配置（单位：百分秒 cs，1 cs = 0.01s）
+ */
+export const JUDGE_CONFIG = {
+  perfectCs: 0,                  // 0.00 秒完全一致 -&gt; 3星（+100分）
+  star2Cs: 10,                   // 误差 &lt;= 0.10 秒 -&gt; 2星（+50分）
+  star1Cs: 50,                   // 误差 &lt;= 0.50 秒 -&gt; 1星（+10分）
+  pointsByStars: [0, 10, 50, 100],
+  failOverCs: 50,                // 停表瞬间误差 &gt; 0.50 秒 -&gt; 直接失败淘汰（不可用微调道具救）
+  maxRevivesPerRun: 1,           // 每局限 1 次复活继续冲分
+  slowFactor: 0.5                // 蜗牛慢放倍率
+};
+/**
+ * 视觉调色板（亲子合家欢暖色马卡龙主题）
+ */
+export const COLORS = {
+  bgTop: &#x27;#FFF9EF&#x27;,
+  bgBottom: &#x27;#FFEAD2&#x27;,
+  cardBg: &#x27;#FFFFFF&#x27;,
+  cardBorder: &#x27;#F3DFC8&#x27;,
+  textMain: &#x27;#4A3425&#x27;,
+  textSub: &#x27;#8C6E58&#x27;,
+  textLight: &#x27;#B79C88&#x27;,
+  coral: &#x27;#FF6B6B&#x27;,
+  coralDark: &#x27;#DF4B4B&#x27;,
+  mint: &#x27;#3CC6B2&#x27;,
+  mintDark: &#x27;#239E8C&#x27;,
+  sun: &#x27;#FFC845&#x27;,
+  sunDark: &#x27;#DE9F18&#x27;,
+  sky: &#x27;#5AA9FF&#x27;,
+  skyDark: &#x27;#347FD4&#x27;,
+  lavender: &#x27;#9B82FF&#x27;,
+  lavenderDark: &#x27;#7459E0&#x27;,
+  peach: &#x27;#FF9E64&#x27;,
+  peachDark: &#x27;#D9773D&#x27;,
+  starGold: &#x27;#FFB800&#x27;,</pre>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 源程序代码</span>
+    <span>第 3 页 / 共 60 页</span>
+  </header>
+  <pre class="code-body">  starEmpty: &#x27;#E7D8C9&#x27;,
+  danger: &#x27;#FF5252&#x27;,
+  success: &#x27;#2ECC71&#x27;
+};
+/**
+ * 随轮数递进的阶段主题视觉配色（越往后画风越炫、机关越怪！）
+ */
+export const TIERS = [
+  {
+    minRound: 1,
+    name: &#x27;晨光热身&#x27;,
+    shellColor: &#x27;#FF6B6B&#x27;,
+    shellDark: &#x27;#D94C4C&#x27;,
+    bellColor: &#x27;#FFD166&#x27;,
+    bgTint: &#x27;#FFF4E6&#x27;
+  },
+  {
+    minRound: 3,
+    name: &#x27;调皮初现&#x27;,
+    shellColor: &#x27;#5AA9FF&#x27;,
+    shellDark: &#x27;#367FD1&#x27;,
+    bellColor: &#x27;#FFE066&#x27;,
+    bgTint: &#x27;#EEF6FF&#x27;
+  },
+  {
+    minRound: 6,
+    name: &#x27;怪招来袭&#x27;,
+    shellColor: &#x27;#FF9E44&#x27;,
+    shellDark: &#x27;#D9761F&#x27;,
+    bellColor: &#x27;#4ECDC4&#x27;,
+    bgTint: &#x27;#FFF2E5&#x27;
+  },
+  {
+    minRound: 11,
+    name: &#x27;混乱派对&#x27;,
+    shellColor: &#x27;#9B82FF&#x27;,
+    shellDark: &#x27;#7256DE&#x27;,
+    bellColor: &#x27;#FFD166&#x27;,
+    bgTint: &#x27;#F4F0FF&#x27;
+  },
+  {
+    minRound: 18,
+    name: &#x27;时空裂缝&#x27;,
+    shellColor: &#x27;#FF5D8F&#x27;,
+    shellDark: &#x27;#D43769&#x27;,
+    bellColor: &#x27;#FFD166&#x27;,
+    bgTint: &#x27;#FFF0F5&#x27;
+  }
+];
+// ==================== 文件：src/rounds.js ====================</pre>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 源程序代码</span>
+    <span>第 4 页 / 共 60 页</span>
+  </header>
+  <pre class="code-body">/**
+ * 《停准那一秒》无尽模式动态怪招生成器（100% 零遮挡公平竞技版）
+ * 核心原则：数字全程清晰可见，绝不遮挡；所有挑战来自反向思维、速度变化与动态摇摆！
+ * - 第 1~2 轮：经典热身，熟悉 10/50/100 计分与微调手感
+ * - 第 3~5 轮：单怪招登场（倒计时反着走 / 突然加速 / 突然减速 / 蹦迪摇摆）
+ * - 第 6~10 轮：忽快忽慢过山车解锁，并开始出现双怪招组合
+ * - 第 11 轮起：双怪招/三怪招（倒计时 + 忽快忽慢 + 蹦迪摇摆）高能叠加，强度随轮数递增！
+ */
+import { TIERS } from &#x27;./config.js&#x27;;
+function randInt(min, max) {
+  return min + Math.floor(Math.random() * (max - min + 1));
+}
+function pickOne(arr) {
+  return arr[Math.floor(Math.random() * arr.length)];
+}
+export function getTierForRound(roundNum) {
+  let active = TIERS[0];
+  for (let i = 0; i &lt; TIERS.length; i++) {
+    if (roundNum &gt;= TIERS[i].minRound) {
+      active = TIERS[i];
+    }
+  }
+  return active;
+}
+/**
+ * 为第 roundNum 轮动态生成目标时刻与零遮挡怪招组合
+ */
+export function generateRound(roundNum) {
+  const tier = getTierForRound(roundNum);
+  const difficulty = Math.min(1, Math.max(0, (roundNum - 1) / 24));
+  // 1. 生成目标时间（百分秒 cs）
+  let minCs = 220;
+  let maxCs = 420;
+  let step = 25;
+  if (roundNum === 1) {
+    minCs = 200; maxCs = 350; step = 50;
+  } else if (roundNum === 2) {
+    minCs = 250; maxCs = 450; step = 10;
+  } else if (roundNum &lt;= 5) {
+    minCs = 260; maxCs = 520; step = 5;
+  } else if (roundNum &lt;= 10) {
+    minCs = 280; maxCs = 620; step = 1;
+  } else {
+    minCs = 280; maxCs = 720; step = 1;
+  }
+  const stepsCount = Math.max(1, Math.floor((maxCs - minCs) / step));
+  const targetCs = minCs + randInt(0, stepsCount) * step;
+  // 2. 选择零遮挡怪招组合（三大正交维度：方向 / 速度 / 摇摆）
+  let isReverse = false;
+  let speedType = &#x27;none&#x27;; // &#x27;none&#x27; | &#x27;simple&#x27; | &#x27;coaster&#x27;</pre>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 源程序代码</span>
+    <span>第 5 页 / 共 60 页</span>
+  </header>
+  <pre class="code-body">  let wobble = false;
+  if (roundNum &lt;= 2) {
+    // 经典热身
+  } else if (roundNum &lt;= 5) {
+    const roll = pickOne([&#x27;reverse&#x27;, &#x27;speed_simple&#x27;, &#x27;wobble&#x27;]);
+    if (roll === &#x27;reverse&#x27;) isReverse = true;
+    else if (roll === &#x27;speed_simple&#x27;) speedType = &#x27;simple&#x27;;
+    else wobble = true;
+  } else if (roundNum &lt;= 10) {
+    const roll = pickOne([&#x27;coaster&#x27;, &#x27;reverse&#x27;, &#x27;reverse+wobble&#x27;, &#x27;reverse+simple&#x27;, &#x27;c
+    if (roll === &#x27;coaster&#x27;) speedType = &#x27;coaster&#x27;;
+    else if (roll === &#x27;reverse&#x27;) isReverse = true;
+    else if (roll === &#x27;reverse+wobble&#x27;) { isReverse = true; wobble = true; }
+    else if (roll === &#x27;reverse+simple&#x27;) { isReverse = true; speedType = &#x27;simple&#x27;; }
+    else { speedType = &#x27;coaster&#x27;; wobble = true; }
+  } else if (roundNum &lt;= 16) {
+    // 第 11~16 轮：稳定双机关或偶发三机关
+    const combo = pickOne([&#x27;reverse+coaster&#x27;, &#x27;reverse+wobble&#x27;, &#x27;coaster+wobble&#x27;, &#x27;all
+    if (combo === &#x27;reverse+coaster&#x27;) { isReverse = true; speedType = &#x27;coaster&#x27;; }
+    else if (combo === &#x27;reverse+wobble&#x27;) { isReverse = true; wobble = true; }
+    else if (combo === &#x27;coaster+wobble&#x27;) { speedType = &#x27;coaster&#x27;; wobble = true; }
+    else { isReverse = true; speedType = &#x27;coaster&#x27;; wobble = true; }
+  } else {
+    // 第 17 轮起：高能三机关大乱斗！
+    isReverse = true;
+    speedType = &#x27;coaster&#x27;;
+    wobble = true;
+  }
+  // 倒计时起点（比目标多出 3.00 ~ 5.00 秒，取整半秒便于玩家心算）
+  let startCs = 0;
+  if (isReverse) {
+    const extraHalfSecs = randInt(6, 10); // 3.0s ~ 5.0s
+    startCs = Math.ceil((targetCs + extraHalfSecs * 50) / 50) * 50;
+  }
+  // 3. 组装怪招详情与高对比实心配色
+  const gimmicks = [];
+  const cfg = {
+    roundNum,
+    tier,
+    startCs,
+    targetCs,
+    isReverse,
+    gimmicks,
+    tip: &#x27;瞄准目标时刻，0.00 秒直接拿 +100 分！&#x27;,
+    speedProfile: null,
+    wobbleAmpX: 0,
+    wobbleAngle: 0,
+    wobbleFreq: 0
+  };
+  if (isReverse) {</pre>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 源程序代码</span>
+    <span>第 6 页 / 共 60 页</span>
+  </header>
+  <pre class="code-body">    gimmicks.push({
+      type: &#x27;reverse&#x27;,
+      label: &#x27;倒计时反走&#x27;,
+      shortLabel: &#x27;倒计时&#x27;,
+      solidBg: &#x27;#6B4EFF&#x27;,
+      solidDark: &#x27;#4D32D4&#x27;,
+      color: &#x27;#FFFFFF&#x27;
+    });
+  }
+  if (speedType === &#x27;simple&#x27;) {
+    const goFast = Math.random() &lt; 0.55;
+    const rate = goFast
+      ? Number((1.35 + difficulty * 0.35).toFixed(2))
+      : Number((0.66 - difficulty * 0.14).toFixed(2));
+    cfg.speedProfile = [
+      { after: 0, rate: 1.0 },
+      { after: 1.0 + Math.random() * 0.5, rate }
+    ];
+    gimmicks.push(
+      goFast
+        ? { type: &#x27;fast&#x27;, label: &#x27;突然加速&#x27;, shortLabel: &#x27;突然加速&#x27;, solidBg: &#x27;#E53935&#x27;, solid
+        : { type: &#x27;slow&#x27;, label: &#x27;突然减速&#x27;, shortLabel: &#x27;突然减速&#x27;, solidBg: &#x27;#1E88E5&#x27;, solid
+    );
+  } else if (speedType === &#x27;coaster&#x27;) {
+    const fastHigh = Number((1.45 + difficulty * 0.42).toFixed(2));
+    const slowLow = Number((0.62 - difficulty * 0.14).toFixed(2));
+    const flip = Math.random() &lt; 0.5;
+    cfg.speedProfile = flip
+      ? [
+          { after: 0, rate: 1.0 },
+          { after: 0.9, rate: fastHigh },
+          { after: 2.0, rate: slowLow },
+          { after: 3.1, rate: Number((fastHigh * 0.96).toFixed(2)) }
+        ]
+      : [
+          { after: 0, rate: 0.9 },
+          { after: 1.0, rate: slowLow },
+          { after: 2.1, rate: fastHigh },
+          { after: 3.2, rate: 0.8 }
+        ];
+    gimmicks.push({
+      type: &#x27;coaster&#x27;,
+      label: &#x27;忽快忽慢&#x27;,
+      shortLabel: &#x27;忽快忽慢&#x27;,
+      solidBg: &#x27;#E53935&#x27;,
+      solidDark: &#x27;#B71C1C&#x27;,
+      color: &#x27;#FFFFFF&#x27;
+    });
+  }
+  if (wobble) {</pre>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 源程序代码</span>
+    <span>第 7 页 / 共 60 页</span>
+  </header>
+  <pre class="code-body">    cfg.wobbleAmpX = Math.round(14 + difficulty * 18);
+    cfg.wobbleAngle = Number((0.12 + difficulty * 0.16).toFixed(2));
+    cfg.wobbleFreq = Number((3.5 + difficulty * 2.2).toFixed(2));
+    gimmicks.push({
+      type: &#x27;wobble&#x27;,
+      label: &#x27;蹦迪摇摆&#x27;,
+      shortLabel: &#x27;蹦迪摇摆&#x27;,
+      solidBg: &#x27;#D81B60&#x27;,
+      solidDark: &#x27;#AD1457&#x27;,
+      color: &#x27;#FFFFFF&#x27;
+    });
+  }
+  if (gimmicks.length === 0) {
+    cfg.tip = roundNum === 1 ? &#x27;热身第 1 轮：停在 ±0.50 秒内即可得分晋级！&#x27; : &#x27;稳住手感，0.00 完美直接斩获 +100 分
+  } else if (isReverse &amp;&amp; gimmicks.length === 1) {
+    cfg.tip = `注意！本轮从 ${formatCs(startCs)} 倒数回 ${formatCs(targetCs)}，反着看数字！`;
+  } else if (gimmicks.length === 1) {
+    const g = gimmicks[0].type;
+    if (g === &#x27;wobble&#x27;) cfg.tip = &#x27;闹钟开始蹦迪摇摆啦，盯紧数字别晃花眼！&#x27;;
+    else cfg.tip = &#x27;注意闹钟变色！脸红冲刺、变蓝减速！&#x27;;
+  } else {
+    cfg.tip = isReverse
+      ? `从 ${formatCs(startCs)} 倒数 + ${gimmicks.filter((x) =&gt; x.type !== &#x27;reverse&#x27;).ma
+      : `多重怪招同时触发，眼疾手快冲刺 100 分！`;
+  }
+  return cfg;
+}
+/**
+ * 获取当前计时进度下的实时倍速（不含蜗牛道具）
+ */
+export function getRoundSpeedRate(roundCfg, elapsedSec) {
+  if (!roundCfg.speedProfile || roundCfg.speedProfile.length === 0) {
+    return 1.0;
+  }
+  let rate = 1.0;
+  for (let i = 0; i &lt; roundCfg.speedProfile.length; i++) {
+    if (elapsedSec &gt;= roundCfg.speedProfile[i].after) {
+      rate = roundCfg.speedProfile[i].rate;
+    }
+  }
+  return rate;
+}
+/**
+ * 格式化百分秒为两位小数字符串，例如 508 -&gt; &quot;05.08&quot;
+ */
+export function formatCs(cs) {
+  const safe = Math.max(0, Math.round(cs));
+  const sec = Math.floor(safe / 100);
+  const frac = safe % 100;
+  const secStr = sec &lt; 10 ? `0${sec}` : `${sec}`;</pre>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 源程序代码</span>
+    <span>第 8 页 / 共 60 页</span>
+  </header>
+  <pre class="code-body">  const fracStr = frac &lt; 10 ? `0${frac}` : `${frac}`;
+  return `${secStr}.${fracStr}`;
+}
+/**
+ * 格式化误差文本，例如 -3 -&gt; &quot;-0.03秒&quot;, +12 -&gt; &quot;+0.12秒&quot;, 0 -&gt; &quot;0.00秒&quot;
+ */
+export function formatDiffCs(diffCs) {
+  const rounded = Math.round(diffCs);
+  if (rounded === 0) return &#x27;0.00秒&#x27;;
+  const sign = rounded &gt; 0 ? &#x27;+&#x27; : &#x27;-&#x27;;
+  const abs = Math.abs(rounded);
+  const sec = Math.floor(abs / 100);
+  const frac = abs % 100;
+  const fracStr = frac &lt; 10 ? `0${frac}` : `${frac}`;
+  return `${sign}${sec}.${fracStr}秒`;
+}
+// ==================== 文件：src/platform.js ====================
+/**
+ * 跨平台适配层：无缝兼容「微信小游戏真机/开发者工具（含开放数据域好友榜）」与「电脑浏览器本地预览」
+ */
+import { CLOUD_SCORE_KEY } from &#x27;./config.js&#x27;;
+export class PlatformAdapter {
+  constructor() {
+    this.isWeChat = typeof wx !== &#x27;undefined&#x27; &amp;&amp; typeof wx.createCanvas === &#x27;function&#x27;
+    this.canvas = null;
+    this.ctx = null;
+    this.sharedCanvas = null;
+    this.openDataContext = null;
+    this.width = 390;
+    this.height = 844;
+    this.dpr = 2;
+    this.safeTop = 44;
+    this.safeBottom = 20;
+    this.capsuleRight = 0;
+    this._touchHandlers = { start: [], move: [], end: [] };
+    this._pointerDown = false;
+  }
+  init(existingCanvas = null) {
+    if (this.isWeChat) {
+      this._initWeChat();
+    } else {
+      this._initWeb(existingCanvas);
+    }
+    return {
+      canvas: this.canvas,
+      ctx: this.ctx,
+      width: this.width,
+      height: this.height,
+      dpr: this.dpr
+    };</pre>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 源程序代码</span>
+    <span>第 9 页 / 共 60 页</span>
+  </header>
+  <pre class="code-body">  }
+  _initWeChat() {
+    let winInfo;
+    if (typeof wx.getWindowInfo === &#x27;function&#x27;) {
+      winInfo = wx.getWindowInfo();
+    } else {
+      winInfo = wx.getSystemInfoSync();
+    }
+    this.width = winInfo.windowWidth || 375;
+    this.height = winInfo.windowHeight || 667;
+    this.dpr = Math.min(winInfo.pixelRatio || 2, 3);
+    const statusBarHeight = winInfo.statusBarHeight || 24;
+    this.safeTop = statusBarHeight + 12;
+    if (typeof wx.getMenuButtonBoundingClientRect === &#x27;function&#x27;) {
+      try {
+        const menu = wx.getMenuButtonBoundingClientRect();
+        if (menu &amp;&amp; menu.bottom) {
+          this.safeTop = Math.max(this.safeTop, menu.bottom + 8);
+          this.capsuleRight = this.width - menu.left + 8;
+        }
+      } catch (e) {
+        // ignore
+      }
+    }
+    const safeArea = winInfo.safeArea;
+    if (safeArea &amp;&amp; safeArea.bottom) {
+      this.safeBottom = Math.max(16, this.height - safeArea.bottom + 8);
+    } else {
+      this.safeBottom = 20;
+    }
+    this.canvas = wx.createCanvas();
+    this.canvas.width = Math.round(this.width * this.dpr);
+    this.canvas.height = Math.round(this.height * this.dpr);
+    this.ctx = this.canvas.getContext(&#x27;2d&#x27;);
+    this.ctx.scale(this.dpr, this.dpr);
+    // 初始化微信开放数据域共享画布（用于好友排行榜）
+    if (typeof wx.getOpenDataContext === &#x27;function&#x27;) {
+      try {
+        this.openDataContext = wx.getOpenDataContext();
+        this.sharedCanvas = this.openDataContext.canvas;
+        this.sharedCanvas.width = Math.round((this.width - 36) * 2);
+        this.sharedCanvas.height = Math.round(Math.max(360, this.height - 260) * 2);
+      } catch (e) {
+        this.openDataContext = null;
+        this.sharedCanvas = null;
+      }
+    }
+    wx.onTouchStart((res) =&gt; {
+      const t = res.changedTouches &amp;&amp; res.changedTouches[0];
+      if (!t) return;</pre>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 源程序代码</span>
+    <span>第 10 页 / 共 60 页</span>
+  </header>
+  <pre class="code-body">      this._emit(&#x27;start&#x27;, t.clientX, t.clientY);
+    });
+    wx.onTouchMove((res) =&gt; {
+      const t = res.changedTouches &amp;&amp; res.changedTouches[0];
+      if (!t) return;
+      this._emit(&#x27;move&#x27;, t.clientX, t.clientY);
+    });
+    wx.onTouchEnd((res) =&gt; {
+      const t = res.changedTouches &amp;&amp; res.changedTouches[0];
+      if (!t) return;
+      this._emit(&#x27;end&#x27;, t.clientX, t.clientY);
+    });
+    if (typeof wx.showShareMenu === &#x27;function&#x27;) {
+      try {
+        wx.showShareMenu({ menus: [&#x27;shareAppMessage&#x27;, &#x27;shareTimeline&#x27;] });
+      } catch (e) {
+        // ignore
+      }
+    }
+    if (typeof wx.onShareAppMessage === &#x27;function&#x27;) {
+      wx.onShareAppMessage(() =&gt; ({
+        title: &#x27;这个闹钟越往后越怪！来《停准那一秒》比比谁的总分高！&#x27;
+      }));
+    }
+  }
+  _initWeb(existingCanvas) {
+    this.canvas = existingCanvas || document.getElementById(&#x27;gameCanvas&#x27;) || document.
+    if (!this.canvas.parentNode) {
+      document.body.appendChild(this.canvas);
+    }
+    this.width = 390;
+    this.height = 800;
+    this.dpr = Math.min(window.devicePixelRatio || 2, 3);
+    this.safeTop = 26;
+    this.safeBottom = 18;
+    this.capsuleRight = 0;
+    this.canvas.style.width = `${this.width}px`;
+    this.canvas.style.height = `${this.height}px`;
+    this.canvas.width = Math.round(this.width * this.dpr);
+    this.canvas.height = Math.round(this.height * this.dpr);
+    this.ctx = this.canvas.getContext(&#x27;2d&#x27;);
+    this.ctx.scale(this.dpr, this.dpr);
+    const getPos = (clientX, clientY) =&gt; {
+      const rect = this.canvas.getBoundingClientRect();
+      return {
+        x: ((clientX - rect.left) / rect.width) * this.width,
+        y: ((clientY - rect.top) / rect.height) * this.height
+      };
+    };
+    this.canvas.addEventListener(&#x27;pointerdown&#x27;, (e) =&gt; {</pre>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 源程序代码</span>
+    <span>第 11 页 / 共 60 页</span>
+  </header>
+  <pre class="code-body">      e.preventDefault();
+      this._pointerDown = true;
+      const pos = getPos(e.clientX, e.clientY);
+      this._emit(&#x27;start&#x27;, pos.x, pos.y);
+    });
+    window.addEventListener(&#x27;pointermove&#x27;, (e) =&gt; {
+      if (!this._pointerDown) return;
+      const pos = getPos(e.clientX, e.clientY);
+      this._emit(&#x27;move&#x27;, pos.x, pos.y);
+    });
+    window.addEventListener(&#x27;pointerup&#x27;, (e) =&gt; {
+      if (!this._pointerDown) return;
+      this._pointerDown = false;
+      const pos = getPos(e.clientX, e.clientY);
+      this._emit(&#x27;end&#x27;, pos.x, pos.y);
+    });
+  }
+  onTouchStart(fn) {
+    this._touchHandlers.start.push(fn);
+  }
+  onTouchMove(fn) {
+    this._touchHandlers.move.push(fn);
+  }
+  onTouchEnd(fn) {
+    this._touchHandlers.end.push(fn);
+  }
+  _emit(type, x, y) {
+    const list = this._touchHandlers[type];
+    for (let i = 0; i &lt; list.length; i++) {
+      list[i](x, y);
+    }
+  }
+  now() {
+    if (typeof performance !== &#x27;undefined&#x27; &amp;&amp; typeof performance.now === &#x27;function&#x27;) {
+      return performance.now();
+    }
+    return Date.now();
+  }
+  requestAnimationFrame(cb) {
+    if (typeof requestAnimationFrame === &#x27;function&#x27;) {
+      return requestAnimationFrame(cb);
+    }
+    return setTimeout(() =&gt; cb(this.now()), 16);
+  }
+  getStorage(key, fallback = null) {
+    try {
+      if (this.isWeChat) {
+        const val = wx.getStorageSync(key);
+        return val === &#x27;&#x27; || val === undefined || val === null ? fallback : val;
+      }</pre>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 源程序代码</span>
+    <span>第 12 页 / 共 60 页</span>
+  </header>
+  <pre class="code-body">      const raw = window.localStorage.getItem(key);
+      return raw ? JSON.parse(raw) : fallback;
+    } catch (e) {
+      return fallback;
+    }
+  }
+  setStorage(key, value) {
+    try {
+      if (this.isWeChat) {
+        wx.setStorageSync(key, value);
+      } else {
+        window.localStorage.setItem(key, JSON.stringify(value));
+      }
+    } catch (e) {
+      // ignore
+    }
+  }
+  /**
+   * 将最高分上报至微信好友排行榜托管数据
+   */
+  submitCloudScore(score) {
+    if (this.isWeChat &amp;&amp; typeof wx.setUserCloudStorage === &#x27;function&#x27;) {
+      try {
+        wx.setUserCloudStorage({
+          KVDataList: [
+            {
+              key: CLOUD_SCORE_KEY,
+              value: JSON.stringify({
+                wxgame: {
+                  score: Math.max(0, Math.round(score)),
+                  update_time: Math.floor(Date.now() / 1000)
+                }
+              })
+            }
+          ]
+        });
+      } catch (e) {
+        // ignore
+      }
+    }
+  }
+  /**
+   * 通知开放数据域刷新好友排行榜
+   */
+  requestOpenDataRank() {
+    if (this.openDataContext &amp;&amp; typeof this.openDataContext.postMessage === &#x27;function&#x27;
+      try {
+        this.openDataContext.postMessage({ type: &#x27;SHOW_RANK&#x27; });
+      } catch (e) {
+        // ignore</pre>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 源程序代码</span>
+    <span>第 13 页 / 共 60 页</span>
+  </header>
+  <pre class="code-body">      }
+    }
+  }
+  vibrate(type = &#x27;light&#x27;, enabled = true) {
+    if (!enabled) return;
+    if (this.isWeChat &amp;&amp; typeof wx.vibrateShort === &#x27;function&#x27;) {
+      try {
+        wx.vibrateShort({ type });
+      } catch (e) {
+        // ignore
+      }
+    } else if (typeof navigator !== &#x27;undefined&#x27; &amp;&amp; typeof navigator.vibrate === &#x27;funct
+      const ms = type === &#x27;heavy&#x27; ? 35 : type === &#x27;medium&#x27; ? 20 : 10;
+      try {
+        navigator.vibrate(ms);
+      } catch (e) {
+        // ignore
+      }
+    }
+  }
+  share(title) {
+    if (this.isWeChat &amp;&amp; typeof wx.shareAppMessage === &#x27;function&#x27;) {
+      try {
+        wx.shareAppMessage({ title });
+        return true;
+      } catch (e) {
+        return false;
+      }
+    }
+    return false;
+  }
+  createAudioContext() {
+    try {
+      if (this.isWeChat &amp;&amp; typeof wx.createWebAudioContext === &#x27;function&#x27;) {
+        return wx.createWebAudioContext();
+      }
+      const AC = typeof window !== &#x27;undefined&#x27; &amp;&amp; (window.AudioContext || window.webki
+      if (AC) {
+        return new AC();
+      }
+    } catch (e) {
+      // ignore
+    }
+    return null;
+  }
+}
+// ==================== 文件：src/storage.js ====================
+/**
+ * 本地存档管理器（无尽积分版）：保存历史最高分、最高轮数、跨局道具背包与声音/震动偏好
+ */</pre>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 源程序代码</span>
+    <span>第 14 页 / 共 60 页</span>
+  </header>
+  <pre class="code-body">import { INITIAL_PROPS } from &#x27;./config.js&#x27;;
+const STORAGE_KEY = &#x27;diandian_time_endless_v1&#x27;;
+export class StorageManager {
+  constructor(platform) {
+    this.platform = platform;
+    this.data = this._load();
+  }
+  _defaultData() {
+    return {
+      bestScore: 0,
+      bestRound: 0,
+      totalRuns: 0,
+      totalPerfects: 0,
+      props: { ...INITIAL_PROPS },
+      soundEnabled: true,
+      vibrateEnabled: true
+    };
+  }
+  _load() {
+    const saved = this.platform.getStorage(STORAGE_KEY, null);
+    const def = this._defaultData();
+    if (!saved || typeof saved !== &#x27;object&#x27;) {
+      return def;
+    }
+    return {
+      ...def,
+      ...saved,
+      props: { ...def.props, ...(saved.props || {}) }
+    };
+  }
+  save() {
+    this.platform.setStorage(STORAGE_KEY, this.data);
+  }
+  resetAll() {
+    this.data = this._defaultData();
+    this.save();
+  }
+  getPropCount(propKey) {
+    return Math.max(0, this.data.props[propKey] || 0);
+  }
+  useProp(propKey) {
+    if (this.getPropCount(propKey) &lt;= 0) return false;
+    this.data.props[propKey] -= 1;
+    this.save();
+    return true;
+  }
+  addProps(pack) {
+    Object.keys(pack).forEach((k) =&gt; {
+      this.data.props[k] = (this.data.props[k] || 0) + pack[k];
+    });</pre>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 源程序代码</span>
+    <span>第 15 页 / 共 60 页</span>
+  </header>
+  <pre class="code-body">    this.save();
+  }
+  /**
+   * 结束一局无尽挑战时结算历史记录，并同步至微信好友排行榜
+   */
+  recordRunFinish(totalScore, roundsCleared, perfectsInRun) {
+    this.data.totalRuns += 1;
+    this.data.totalPerfects += perfectsInRun;
+    const isNewBest = totalScore &gt; this.data.bestScore;
+    if (isNewBest) {
+      this.data.bestScore = totalScore;
+      this.platform.submitCloudScore(totalScore);
+    }
+    if (roundsCleared &gt; this.data.bestRound) {
+      this.data.bestRound = roundsCleared;
+    }
+    this.save();
+    return { isNewBest, bestScore: this.data.bestScore, bestRound: this.data.bestRound
+  }
+  toggleSound() {
+    this.data.soundEnabled = !this.data.soundEnabled;
+    this.save();
+    return this.data.soundEnabled;
+  }
+  toggleVibrate() {
+    this.data.vibrateEnabled = !this.data.vibrateEnabled;
+    this.save();
+    return this.data.vibrateEnabled;
+  }
+}
+// ==================== 文件：src/audio.js ====================
+/**
+ * 程序化萌趣音效引擎（零外部音频资源依赖，支持微信小游戏 WebAudio 与浏览器 AudioContext）
+ */
+export class AudioManager {
+  constructor(platform, storage) {
+    this.platform = platform;
+    this.storage = storage;
+    this.ctx = null;
+  }
+  _ensureCtx() {
+    if (!this.storage.data.soundEnabled) return null;
+    if (!this.ctx) {
+      this.ctx = this.platform.createAudioContext();
+    }
+    if (this.ctx &amp;&amp; this.ctx.state === &#x27;suspended&#x27; &amp;&amp; typeof this.ctx.resume === &#x27;func
+      try {
+        this.ctx.resume();
+      } catch (e) {
+        // ignore</pre>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 源程序代码</span>
+    <span>第 16 页 / 共 60 页</span>
+  </header>
+  <pre class="code-body">      }
+    }
+    return this.ctx;
+  }
+  _tone(freq, duration, type = &#x27;sine&#x27;, volume = 0.14, delay = 0, endFreq = null) {
+    const ctx = this._ensureCtx();
+    if (!ctx) return;
+    try {
+      const now = ctx.currentTime + delay;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, now);
+      if (endFreq !== null) {
+        osc.frequency.exponentialRampToValueAtTime(Math.max(40, endFreq), now + durati
+      }
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(volume, now + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + duration + 0.02);
+    } catch (e) {
+      // 静默兜底，确保音效异常不影响游戏主循环
+    }
+  }
+  playClick() {
+    this._tone(520, 0.06, &#x27;triangle&#x27;, 0.12, 0, 680);
+  }
+  playStart() {
+    this._tone(440, 0.09, &#x27;triangle&#x27;, 0.14, 0, 520);
+    this._tone(660, 0.12, &#x27;triangle&#x27;, 0.14, 0.07, 780);
+  }
+  playTick(isMajor = false) {
+    this._tone(isMajor ? 920 : 680, 0.035, &#x27;sine&#x27;, isMajor ? 0.08 : 0.05, 0, 420);
+  }
+  playStop() {
+    this._tone(740, 0.07, &#x27;triangle&#x27;, 0.16, 0, 480);
+  }
+  playCheckpoint() {
+    this._tone(587, 0.08, &#x27;sine&#x27;, 0.14, 0);
+    this._tone(880, 0.14, &#x27;triangle&#x27;, 0.16, 0.06);
+  }
+  playTweak(deltaCs) {
+    if (deltaCs &gt; 0) {
+      this._tone(620, 0.07, &#x27;sine&#x27;, 0.12, 0, 820);
+    } else {
+      this._tone(620, 0.07, &#x27;sine&#x27;, 0.12, 0, 460);
+    }</pre>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 源程序代码</span>
+    <span>第 17 页 / 共 60 页</span>
+  </header>
+  <pre class="code-body">  }
+  playSlow() {
+    this._tone(520, 0.18, &#x27;sine&#x27;, 0.12, 0, 340);
+    this._tone(390, 0.22, &#x27;triangle&#x27;, 0.10, 0.1, 290);
+  }
+  playWin(stars = 1) {
+    const notes = stars &gt;= 3
+      ? [523, 659, 784, 1047, 1319]
+      : stars === 2
+        ? [523, 659, 784, 1047]
+        : [523, 659, 784];
+    notes.forEach((n, idx) =&gt; {
+      this._tone(n, 0.16, &#x27;triangle&#x27;, 0.15, idx * 0.075);
+    });
+    // 三星完美追加清脆小闹钟铃声
+    if (stars &gt;= 3) {
+      for (let i = 0; i &lt; 4; i++) {
+        this._tone(1480, 0.06, &#x27;sine&#x27;, 0.09, 0.42 + i * 0.07, 1620);
+      }
+    }
+  }
+  playFail() {
+    this._tone(360, 0.14, &#x27;triangle&#x27;, 0.13, 0, 280);
+    this._tone(270, 0.22, &#x27;triangle&#x27;, 0.13, 0.13, 190);
+  }
+  playReward() {
+    [587, 740, 880, 1175].forEach((n, idx) =&gt; {
+      this._tone(n, 0.14, &#x27;sine&#x27;, 0.14, idx * 0.06);
+    });
+  }
+}
+// ==================== 文件：src/ads.js ====================
+/**
+ * 微信流量主广告管理器（亲子友好型：激励视频为主 + 首页/选关页温和 Banner）
+ * 未开通流量主前默认启用平滑模拟模式，方便开发调试与审核体验；
+ * 开通流量主后在 src/config.js 中填入 adUnitId 并将 enableRealAds 设为 true 即可切换真实广告。
+ */
+import { AD_CONFIG } from &#x27;./config.js&#x27;;
+export class AdManager {
+  constructor(platform) {
+    this.platform = platform;
+    this.rewardedVideo = null;
+    this.bannerAd = null;
+    this.bannerVisible = false;
+    this._pendingResolve = null;
+    // 模拟广告播放状态（给主渲染循环绘制倒计时浮层）
+    this.simState = {
+      active: false,
+      elapsed: 0,
+      duration: AD_CONFIG.simDurationSec,</pre>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 源程序代码</span>
+    <span>第 18 页 / 共 60 页</span>
+  </header>
+  <pre class="code-body">      reason: &#x27;&#x27;
+    };
+  }
+  isRealRewardedEnabled() {
+    return (
+      this.platform.isWeChat &amp;&amp;
+      AD_CONFIG.enableRealAds &amp;&amp;
+      Boolean(AD_CONFIG.rewardedVideoAdUnitId) &amp;&amp;
+      typeof wx.createRewardedVideoAd === &#x27;function&#x27;
+    );
+  }
+  isRealBannerEnabled() {
+    return (
+      this.platform.isWeChat &amp;&amp;
+      AD_CONFIG.enableRealAds &amp;&amp;
+      Boolean(AD_CONFIG.bannerAdUnitId) &amp;&amp;
+      typeof wx.createBannerAd === &#x27;function&#x27;
+    );
+  }
+  /**
+   * 展示激励视频广告
+   * @returns {Promise&lt;{completed: boolean, simulated: boolean, message?: string}&gt;}
+   */
+  showRewardedVideo(reason = &#x27;领取道具补给包&#x27;) {
+    if (this.isRealRewardedEnabled()) {
+      return this._showRealRewarded();
+    }
+    if (!AD_CONFIG.enableSimAdInPreview) {
+      // V1.0 过审干净模式：未开通流量主前直接免费发放，绝不弹出假广告或模拟提示
+      return Promise.resolve({ completed: true, simulated: false, freeMode: true });
+    }
+    return this._showSimulatedRewarded(reason);
+  }
+  _showRealRewarded() {
+    return new Promise((resolve) =&gt; {
+      try {
+        if (!this.rewardedVideo) {
+          this.rewardedVideo = wx.createRewardedVideoAd({
+            adUnitId: AD_CONFIG.rewardedVideoAdUnitId
+          });
+          this.rewardedVideo.onError((err) =&gt; {
+            if (this._pendingResolve) {
+              const fn = this._pendingResolve;
+              this._pendingResolve = null;
+              fn({ completed: false, simulated: false, message: &#x27;广告加载失败，请稍后再试&#x27; });
+            }
+            console.warn(&#x27;[AdManager] rewardedVideo error:&#x27;, err);
+          });
+          this.rewardedVideo.onClose((res) =&gt; {
+            const isEnded = !res || res.isEnded;</pre>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 源程序代码</span>
+    <span>第 19 页 / 共 60 页</span>
+  </header>
+  <pre class="code-body">            if (this._pendingResolve) {
+              const fn = this._pendingResolve;
+              this._pendingResolve = null;
+              fn({ completed: Boolean(isEnded), simulated: false });
+            }
+          });
+        }
+        this._pendingResolve = resolve;
+        this.rewardedVideo.show().catch(() =&gt; {
+          this.rewardedVideo.load().then(() =&gt; this.rewardedVideo.show()).catch(() =&gt; 
+            if (this._pendingResolve) {
+              const fn = this._pendingResolve;
+              this._pendingResolve = null;
+              fn({ completed: false, simulated: false, message: &#x27;暂无可用视频广告&#x27; });
+            }
+          });
+        });
+      } catch (e) {
+        resolve({ completed: false, simulated: false, message: &#x27;广告组件初始化失败&#x27; });
+      }
+    });
+  }
+  _showSimulatedRewarded(reason) {
+    return new Promise((resolve) =&gt; {
+      this.simState.active = true;
+      this.simState.elapsed = 0;
+      this.simState.duration = AD_CONFIG.simDurationSec;
+      this.simState.reason = reason;
+      this._pendingResolve = resolve;
+    });
+  }
+  /**
+   * 推进模拟广告倒计时（在主循环每帧调用）
+   */
+  update(dtSec) {
+    if (!this.simState.active) return;
+    this.simState.elapsed += dtSec;
+    if (this.simState.elapsed &gt;= this.simState.duration) {
+      this.simState.active = false;
+      if (this._pendingResolve) {
+        const fn = this._pendingResolve;
+        this._pendingResolve = null;
+        fn({ completed: true, simulated: true });
+      }
+    }
+  }
+  cancelSimulated() {
+    if (!this.simState.active) return;
+    this.simState.active = false;
+    if (this._pendingResolve) {</pre>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 源程序代码</span>
+    <span>第 20 页 / 共 60 页</span>
+  </header>
+  <pre class="code-body">      const fn = this._pendingResolve;
+      this._pendingResolve = null;
+      fn({ completed: false, simulated: true });
+    }
+  }
+  /**
+   * 在首页/选关页底部展示温和 Banner 广告
+   */
+  showBanner() {
+    this.bannerVisible = true;
+    if (!this.isRealBannerEnabled()) return;
+    try {
+      if (!this.bannerAd) {
+        const bannerWidth = Math.min(320, this.platform.width - 24);
+        this.bannerAd = wx.createBannerAd({
+          adUnitId: AD_CONFIG.bannerAdUnitId,
+          style: {
+            left: Math.round((this.platform.width - bannerWidth) / 2),
+            top: this.platform.height - 96,
+            width: bannerWidth
+          }
+        });
+        this.bannerAd.onResize((size) =&gt; {
+          this.bannerAd.style.top = this.platform.height - size.height - 6;
+          this.bannerAd.style.left = Math.round((this.platform.width - size.width) / 2
+        });
+        this.bannerAd.onError((err) =&gt; {
+          console.warn(&#x27;[AdManager] banner error:&#x27;, err);
+        });
+      }
+      this.bannerAd.show().catch(() =&gt; {});
+    } catch (e) {
+      // ignore
+    }
+  }
+  /**
+   * 进入游戏关卡时隐藏 Banner，避免干扰或误触
+   */
+  hideBanner() {
+    this.bannerVisible = false;
+    if (this.bannerAd) {
+      try {
+        this.bannerAd.hide();
+      } catch (e) {
+        // ignore
+      }
+    }
+  }
+}
+// ==================== 文件：src/particles.js ====================</pre>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 源程序代码</span>
+    <span>第 21 页 / 共 60 页</span>
+  </header>
+  <pre class="code-body">/**
+ * 轻量粒子与飘字特效系统：彩带烟花、星星爆发、道具微调飘字
+ */
+const CONFETTI_COLORS = [&#x27;#FF6B6B&#x27;, &#x27;#FFD166&#x27;, &#x27;#4ECDC4&#x27;, &#x27;#5AA9FF&#x27;, &#x27;#9B82FF&#x27;, &#x27;#FF85
+export class ParticleSystem {
+  constructor() {
+    this.particles = [];
+    this.popups = [];
+  }
+  clear() {
+    this.particles = [];
+    this.popups = [];
+  }
+  burstConfetti(x, y, count = 42) {
+    for (let i = 0; i &lt; count; i++) {
+      const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.4;
+      const speed = 90 + Math.random() * 210;
+      this.particles.push({
+        kind: i % 3 === 0 ? &#x27;star&#x27; : &#x27;rect&#x27;,
+        x,
+        y,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed - 90,
+        gravity: 340,
+        size: 5 + Math.random() * 5,
+        rot: Math.random() * Math.PI * 2,
+        vrot: (Math.random() - 0.5) * 9,
+        color: CONFETTI_COLORS[i % CONFETTI_COLORS.length],
+        life: 0,
+        maxLife: 1.0 + Math.random() * 0.7
+      });
+    }
+  }
+  burstSparkles(x, y, color = &#x27;#FFD166&#x27;, count = 14) {
+    for (let i = 0; i &lt; count; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const speed = 45 + Math.random() * 95;
+      this.particles.push({
+        kind: &#x27;star&#x27;,
+        x,
+        y,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed - 20,
+        gravity: 80,
+        size: 4 + Math.random() * 4,
+        rot: Math.random() * Math.PI,
+        vrot: (Math.random() - 0.5) * 6,
+        color,
+        life: 0,
+        maxLife: 0.55 + Math.random() * 0.35</pre>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 源程序代码</span>
+    <span>第 22 页 / 共 60 页</span>
+  </header>
+  <pre class="code-body">      });
+    }
+  }
+  addPopup(x, y, text, color = &#x27;#FF6B6B&#x27;, fontSize = 20) {
+    this.popups.push({
+      x,
+      y,
+      text,
+      color,
+      fontSize,
+      life: 0,
+      maxLife: 0.95
+    });
+  }
+  update(dt) {
+    for (let i = this.particles.length - 1; i &gt;= 0; i--) {
+      const p = this.particles[i];
+      p.life += dt;
+      if (p.life &gt;= p.maxLife) {
+        this.particles.splice(i, 1);
+        continue;
+      }
+      p.vy += p.gravity * dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.rot += p.vrot * dt;
+    }
+    for (let i = this.popups.length - 1; i &gt;= 0; i--) {
+      const pop = this.popups[i];
+      pop.life += dt;
+      if (pop.life &gt;= pop.maxLife) {
+        this.popups.splice(i, 1);
+        continue;
+      }
+      pop.y -= 48 * dt;
+    }
+  }
+  render(ctx) {
+    // 粒子绘制
+    for (let i = 0; i &lt; this.particles.length; i++) {
+      const p = this.particles[i];
+      const alpha = Math.max(0, 1 - p.life / p.maxLife);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.rot);
+      ctx.fillStyle = p.color;
+      if (p.kind === &#x27;star&#x27;) {
+        this._drawMiniStar(ctx, 0, 0, p.size);
+      } else {</pre>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 源程序代码</span>
+    <span>第 23 页 / 共 60 页</span>
+  </header>
+  <pre class="code-body">        ctx.fillRect(-p.size * 0.6, -p.size * 0.35, p.size * 1.2, p.size * 0.7);
+      }
+      ctx.restore();
+    }
+    // 飘字绘制
+    for (let i = 0; i &lt; this.popups.length; i++) {
+      const pop = this.popups[i];
+      const t = pop.life / pop.maxLife;
+      const alpha = t &lt; 0.7 ? 1 : Math.max(0, (1 - t) / 0.3);
+      const scale = t &lt; 0.15 ? 0.8 + (t / 0.15) * 0.3 : 1.0;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.translate(pop.x, pop.y);
+      ctx.scale(scale, scale);
+      ctx.font = `700 ${pop.fontSize}px -apple-system, &quot;PingFang SC&quot;, &quot;Helvetica Neue&quot;
+      ctx.textAlign = &#x27;center&#x27;;
+      ctx.textBaseline = &#x27;middle&#x27;;
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = &#x27;#FFFFFF&#x27;;
+      ctx.strokeText(pop.text, 0, 0);
+      ctx.fillStyle = pop.color;
+      ctx.fillText(pop.text, 0, 0);
+      ctx.restore();
+    }
+  }
+  _drawMiniStar(ctx, cx, cy, r) {
+    ctx.beginPath();
+    for (let i = 0; i &lt; 5; i++) {
+      const outer = (i * 2 * Math.PI) / 5 - Math.PI / 2;
+      const inner = outer + Math.PI / 5;
+      const ox = cx + Math.cos(outer) * r;
+      const oy = cy + Math.sin(outer) * r;
+      const ix = cx + Math.cos(inner) * (r * 0.45);
+      const iy = cy + Math.sin(inner) * (r * 0.45);
+      if (i === 0) ctx.moveTo(ox, oy);
+      else ctx.lineTo(ox, oy);
+      ctx.lineTo(ix, iy);
+    }
+    ctx.closePath();
+    ctx.fill();
+  }
+}
+// ==================== 文件：src/clockRenderer.js ====================
+/**
+ * 萌趣卡通双铃大闹钟矢量渲染器（无尽整蛊版）
+ * 支持：双铃铛震动摇摆、指针扫描、萌趣情绪表情（常规/加速/减速/蹦迪/胜利/晕头）、
+ * 云雾全遮盲按、创可贴只遮小数位（05.??）、数字闪烁、蹦迪摇摆位移与蜗牛慢放光环。
+ */
+import { COLORS } from &#x27;./config.js&#x27;;
+import { formatCs } from &#x27;./rounds.js&#x27;;</pre>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 源程序代码</span>
+    <span>第 24 页 / 共 60 页</span>
+  </header>
+  <pre class="code-body">export function drawCartoonAlarmClock(ctx, opts) {
+  const {
+    cx,
+    cy,
+    radius,
+    displayCs = 0,
+    targetCs = null,
+    shellColor = COLORS.coral,
+    shellDark = COLORS.coralDark,
+    bellColor = COLORS.sun,
+    mood = &#x27;idle&#x27;,          // &#x27;idle&#x27; | &#x27;running&#x27; | &#x27;fast&#x27; | &#x27;slow&#x27; | &#x27;wobble&#x27; | &#x27;happ
+    ringIntensity = 0,      // 0..1 铃铛叮当摇晃强度
+    isReverse = false,      // 是否为倒计时反走模式
+    wobbleX = 0,            // 蹦迪摇摆横向偏移
+    wobbleY = 0,            // 蹦迪摇摆纵向微跳
+    wobbleAngle = 0,        // 蹦迪摇摆旋转弧度
+    speedRate = 1.0,        // 当前实际速率（用于角标提示）
+    slowActive = false,     // 是否开启了蜗牛慢放
+    animTime = 0            // 持续动画时间（秒）
+  } = opts;
+  ctx.save();
+  ctx.translate(cx + wobbleX, cy + wobbleY);
+  // 整体响铃抖动 + 蹦迪摇摆旋转 + 待机呼吸缩放
+  const shakeAngle = ringIntensity &gt; 0 ? Math.sin(animTime * 48) * 0.08 * ringIntensit
+  const breath = mood === &#x27;idle&#x27; ? 1 + Math.sin(animTime * 2.6) * 0.014 : 1;
+  ctx.rotate(shakeAngle + wobbleAngle);
+  ctx.scale(breath, breath);
+  // 1. 底部投影
+  ctx.save();
+  ctx.fillStyle = &#x27;rgba(130, 88, 52, 0.14)&#x27;;
+  ctx.beginPath();
+  ctx.ellipse(0, radius * 1.12, radius * 0.85, radius * 0.15, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+  // 2. 闹钟小脚丫
+  _drawLeg(ctx, -radius * 0.56, radius * 0.82, -0.45, radius * 0.16, bellColor);
+  _drawLeg(ctx, radius * 0.56, radius * 0.82, 0.45, radius * 0.16, bellColor);
+  // 3. 顶部双铃铛 + 顶部按钮
+  const bellWobble = ringIntensity &gt; 0 ? Math.sin(animTime * 60) * 0.16 * ringIntensit
+  _drawBell(ctx, -radius * 0.68, -radius * 0.78, -0.62 + bellWobble, radius * 0.34, be
+  _drawBell(ctx, radius * 0.68, -radius * 0.78, 0.62 - bellWobble, radius * 0.34, bell
+  ctx.save();
+  ctx.fillStyle = &#x27;#E09F1F&#x27;;
+  ctx.fillRect(-radius * 0.055, -radius * 1.24, radius * 0.11, radius * 0.28);
+  ctx.fillStyle = bellColor;
+  ctx.strokeStyle = &#x27;#7A4E1D&#x27;;
+  ctx.lineWidth = 3;
+  _roundRectPath(ctx, -radius * 0.22, -radius * 1.32, radius * 0.44, radius * 0.15, 8)
+  ctx.fill();
+  ctx.stroke();</pre>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 源程序代码</span>
+    <span>第 25 页 / 共 60 页</span>
+  </header>
+  <pre class="code-body">  ctx.restore();
+  // 响铃音波弧线
+  if (ringIntensity &gt; 0.05) {
+    ctx.save();
+    ctx.strokeStyle = `rgba(255, 168, 38, ${Math.min(0.9, ringIntensity)})`;
+    ctx.lineWidth = 3.5;
+    ctx.lineCap = &#x27;round&#x27;;
+    [-1, 1].forEach((dir) =&gt; {
+      for (let k = 0; k &lt; 2; k++) {
+        const rWave = radius * (1.2 + k * 0.14);
+        const start = dir &lt; 0 ? Math.PI * 1.1 : -Math.PI * 0.35;
+        const end = dir &lt; 0 ? Math.PI * 1.35 : -Math.PI * 0.1;
+        ctx.beginPath();
+        ctx.arc(0, -radius * 0.1, rWave, start, end);
+        ctx.stroke();
+      }
+    });
+    ctx.restore();
+  }
+  // 4. 蜗牛慢放蓝色光环
+  if (slowActive) {
+    ctx.save();
+    const pulse = 1 + Math.sin(animTime * 4) * 0.035;
+    ctx.strokeStyle = &#x27;rgba(90, 169, 255, 0.55)&#x27;;
+    ctx.lineWidth = 7;
+    ctx.setLineDash([12, 8]);
+    ctx.beginPath();
+    ctx.arc(0, 0, radius * 1.07 * pulse, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+  // 5. 闹钟外壳（按变速情绪动态变色提示）
+  let bodyFill = shellColor;
+  let bodyShadow = shellDark;
+  if (mood === &#x27;fast&#x27;) {
+    bodyFill = &#x27;#FF5252&#x27;;
+    bodyShadow = &#x27;#C93030&#x27;;
+  } else if (mood === &#x27;slow&#x27;) {
+    bodyFill = &#x27;#5AA9FF&#x27;;
+    bodyShadow = &#x27;#347FD4&#x27;;
+  }
+  ctx.beginPath();
+  ctx.arc(0, 6, radius, 0, Math.PI * 2);
+  ctx.fillStyle = bodyShadow;
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(0, 0, radius, 0, Math.PI * 2);
+  ctx.fillStyle = bodyFill;
+  ctx.fill();
+  ctx.lineWidth = 4;</pre>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 源程序代码</span>
+    <span>第 26 页 / 共 60 页</span>
+  </header>
+  <pre class="code-body">  ctx.strokeStyle = &#x27;#6B4226&#x27;;
+  ctx.stroke();
+  ctx.save();
+  ctx.strokeStyle = &#x27;rgba(255, 255, 255, 0.35)&#x27;;
+  ctx.lineWidth = 6;
+  ctx.lineCap = &#x27;round&#x27;;
+  ctx.beginPath();
+  ctx.arc(0, 0, radius * 0.91, -Math.PI * 0.78, -Math.PI * 0.35);
+  ctx.stroke();
+  ctx.restore();
+  // 6. 暖奶油表盘内圈
+  const faceR = radius * 0.83;
+  ctx.beginPath();
+  ctx.arc(0, 0, faceR, 0, Math.PI * 2);
+  ctx.fillStyle = &#x27;#FFFDF7&#x27;;
+  ctx.fill();
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = &#x27;#EAD8C3&#x27;;
+  ctx.stroke();
+  // 7. 表盘刻度
+  for (let i = 0; i &lt; 60; i++) {
+    const a = (i / 60) * Math.PI * 2 - Math.PI / 2;
+    const isMajor = i % 5 === 0;
+    const rOut = faceR * 0.91;
+    const rIn = faceR * (isMajor ? 0.8 : 0.86);
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(a) * rIn, Math.sin(a) * rIn);
+    ctx.lineTo(Math.cos(a) * rOut, Math.sin(a) * rOut);
+    ctx.strokeStyle = isMajor ? &#x27;#D6B99B&#x27; : &#x27;#EFE2D4&#x27;;
+    ctx.lineWidth = isMajor ? 3 : 1.5;
+    ctx.lineCap = &#x27;round&#x27;;
+    ctx.stroke();
+  }
+  // 8. 目标小圆点标记 &amp; 扫描进度弧（遮挡模式下淡出进度弧避免泄密）
+  const secVal = displayCs / 100;
+  const handAngle = ((secVal % 10) / 10) * Math.PI * 2 - Math.PI / 2;
+  if (targetCs !== null) {
+    const targetAngle = (((targetCs / 100) % 10) / 10) * Math.PI * 2 - Math.PI / 2;
+    const mx = Math.cos(targetAngle) * (faceR * 0.92);
+    const my = Math.sin(targetAngle) * (faceR * 0.92);
+    ctx.save();
+    ctx.fillStyle = COLORS.coral;
+    ctx.beginPath();
+    ctx.arc(mx, my, 5.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = &#x27;#FFFFFF&#x27;;
+    ctx.stroke();
+    ctx.restore();
+  }</pre>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 源程序代码</span>
+    <span>第 27 页 / 共 60 页</span>
+  </header>
+  <pre class="code-body">  if (displayCs &gt; 0) {
+    ctx.save();
+    ctx.globalAlpha = 0.24;
+    ctx.strokeStyle = isReverse ? &#x27;#6B4EFF&#x27; : bodyFill;
+    ctx.lineWidth = 10;
+    ctx.lineCap = &#x27;round&#x27;;
+    ctx.beginPath();
+    ctx.arc(0, 0, faceR * 0.85, -Math.PI / 2, handAngle, false);
+    ctx.stroke();
+    ctx.restore();
+  }
+  // 9. 萌趣卡通表情
+  _drawKawaiiFace(ctx, 0, -faceR * 0.42, faceR * 0.25, mood, animTime);
+  // 10. 中央圆角数字显示屏（00.00，零遮挡全程清晰！）
+  const screenW = faceR * 1.38;
+  const screenH = faceR * 0.56;
+  const screenX = -screenW / 2;
+  const screenY = -screenH * 0.16;
+  ctx.save();
+  _roundRectPath(ctx, screenX, screenY, screenW, screenH, 16);
+  ctx.fillStyle = &#x27;#3B2D25&#x27;;
+  ctx.fill();
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = isReverse ? &#x27;#B5A2FF&#x27; : &#x27;#EBD7C3&#x27;;
+  ctx.stroke();
+  ctx.save();
+  _roundRectPath(ctx, screenX + 4, screenY + 3, screenW - 8, screenH * 0.36, 10);
+  ctx.fillStyle = &#x27;rgba(255, 255, 255, 0.07)&#x27;;
+  ctx.fill();
+  ctx.restore();
+  // 数字 00.00
+  const timeText = formatCs(displayCs);
+  const digitSize = Math.round(faceR * 0.41);
+  ctx.font = `800 ${digitSize}px &quot;DIN Alternate&quot;, &quot;Avenir Next&quot;, &quot;Courier New&quot;, monosp
+  ctx.textAlign = &#x27;center&#x27;;
+  ctx.textBaseline = &#x27;middle&#x27;;
+  ctx.fillStyle = mood === &#x27;perfect&#x27; ? &#x27;#FFE066&#x27; : mood === &#x27;fast&#x27; ? &#x27;#FF9A9A&#x27; : (isRe
+  ctx.fillText(timeText, 0, screenY + screenH * 0.54);
+  ctx.restore();
+  // 11. 底部速率 / 倒计时状态小胶囊
+  const pillY = faceR * 0.64;
+  if (slowActive) {
+    _drawMiniPill(ctx, 0, pillY, isReverse ? &#x27;蜗牛倒数 0.5x&#x27; : &#x27;蜗牛慢放 0.5x&#x27;, &#x27;#E6F3FF&#x27;, &#x27;#2
+  } else if (speedRate &gt; 1.08) {
+    _drawMiniPill(ctx, 0, pillY, `加速冲刺 ${speedRate.toFixed(1)}x`, &#x27;#FFE9E9&#x27;, &#x27;#E04343&#x27;
+  } else if (speedRate &lt; 0.92) {
+    _drawMiniPill(ctx, 0, pillY, `慢吞吞 ${speedRate.toFixed(1)}x`, &#x27;#E8F4FF&#x27;, &#x27;#2D7DD2&#x27;)
+  } else if (isReverse) {
+    _drawMiniPill(ctx, 0, pillY, &#x27;⏪ 倒计时反走中&#x27;, &#x27;#EFEAFF&#x27;, &#x27;#5A3CE8&#x27;);
+  } else if (Math.abs(wobbleAngle) &gt; 0.01) {</pre>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 源程序代码</span>
+    <span>第 28 页 / 共 60 页</span>
+  </header>
+  <pre class="code-body">    _drawMiniPill(ctx, 0, pillY, &#x27;蹦迪摇摆中!&#x27;, &#x27;#FFEAF2&#x27;, &#x27;#C93872&#x27;);
+  } else {
+    ctx.font = `600 ${Math.round(faceR * 0.12)}px -apple-system, &quot;PingFang SC&quot;, sans-s
+    ctx.fillStyle = &#x27;#C4A88D&#x27;;
+    ctx.textAlign = &#x27;center&#x27;;
+    ctx.textBaseline = &#x27;middle&#x27;;
+    ctx.fillText(&#x27;秒 · 百分秒&#x27;, 0, pillY);
+  }
+  ctx.restore();
+}
+function _drawBell(ctx, x, y, rot, r, color) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(rot);
+  ctx.fillStyle = &#x27;#9C6B3B&#x27;;
+  ctx.fillRect(-5, 0, 10, r * 0.85);
+  ctx.beginPath();
+  ctx.arc(0, 0, r, Math.PI, 0, false);
+  ctx.closePath();
+  ctx.fillStyle = color;
+  ctx.fill();
+  ctx.lineWidth = 3.5;
+  ctx.strokeStyle = &#x27;#6B4226&#x27;;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.72, Math.PI * 1.15, Math.PI * 1.48, false);
+  ctx.strokeStyle = &#x27;rgba(255, 255, 255, 0.55)&#x27;;
+  ctx.lineWidth = 4;
+  ctx.lineCap = &#x27;round&#x27;;
+  ctx.stroke();
+  ctx.restore();
+}
+function _drawLeg(ctx, x, y, rot, r, color) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(rot);
+  ctx.fillStyle = color;
+  ctx.strokeStyle = &#x27;#6B4226&#x27;;
+  ctx.lineWidth = 3.5;
+  _roundRectPath(ctx, -r * 0.7, -r * 0.4, r * 1.4, r * 1.85, r * 0.7);
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+}
+function _drawKawaiiFace(ctx, x, y, size, mood, t) {
+  ctx.save();
+  ctx.translate(x, y);
+  const eyeOffset = size * 0.95;
+  ctx.fillStyle = mood === &#x27;fast&#x27; ? &#x27;rgba(255, 82, 82, 0.45)&#x27; : &#x27;rgba(255, 140, 148, 0
+  ctx.beginPath();</pre>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 源程序代码</span>
+    <span>第 29 页 / 共 60 页</span>
+  </header>
+  <pre class="code-body">  ctx.ellipse(-eyeOffset * 1.38, size * 0.34, size * 0.34, size * 0.2, 0, 0, Math.PI *
+  ctx.ellipse(eyeOffset * 1.38, size * 0.34, size * 0.34, size * 0.2, 0, 0, Math.PI * 
+  ctx.fill();
+  ctx.strokeStyle = &#x27;#4A3425&#x27;;
+  ctx.fillStyle = &#x27;#4A3425&#x27;;
+  ctx.lineWidth = 2.8;
+  ctx.lineCap = &#x27;round&#x27;;
+  if (mood === &#x27;perfect&#x27; || mood === &#x27;happy&#x27;) {
+    [-1, 1].forEach((dir) =&gt; {
+      ctx.beginPath();
+      ctx.arc(dir * eyeOffset, size * 0.1, size * 0.28, Math.PI * 1.1, Math.PI * 1.9);
+      ctx.stroke();
+    });
+    ctx.beginPath();
+    ctx.arc(0, size * 0.22, size * 0.34, 0.1 * Math.PI, 0.9 * Math.PI);
+    ctx.fillStyle = &#x27;#FF6B6B&#x27;;
+    ctx.fill();
+    ctx.stroke();
+  } else if (mood === &#x27;dizzy&#x27;) {
+    [-1, 1].forEach((dir) =&gt; {
+      const ex = dir * eyeOffset;
+      const r = size * 0.22;
+      ctx.beginPath();
+      ctx.moveTo(ex - r, -r);
+      ctx.lineTo(ex + r, r);
+      ctx.moveTo(ex + r, -r);
+      ctx.lineTo(ex - r, r);
+      ctx.stroke();
+    });
+    ctx.beginPath();
+    ctx.arc(0, size * 0.56, size * 0.26, Math.PI * 1.15, Math.PI * 1.85);
+    ctx.stroke();
+  } else if (mood === &#x27;wobble&#x27;) {
+    // 调皮眨眼吐舌头表情
+    ctx.beginPath();
+    ctx.arc(-eyeOffset, 0, size * 0.21, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(eyeOffset - size * 0.24, -size * 0.1);
+    ctx.lineTo(eyeOffset + size * 0.16, 0);
+    ctx.lineTo(eyeOffset - size * 0.24, size * 0.12);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, size * 0.26, size * 0.26, 0.1 * Math.PI, 0.9 * Math.PI);
+    ctx.stroke();
+  } else if (mood === &#x27;fast&#x27;) {
+    [-1, 1].forEach((dir) =&gt; {
+      const ex = dir * eyeOffset;
+      ctx.beginPath();
+      ctx.arc(ex, 0, size * 0.2, 0, Math.PI * 2);</pre>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 源程序代码</span>
+    <span>第 30 页 / 共 60 页</span>
+  </header>
+  <pre class="code-body">      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(ex - dir * size * 0.28, -size * 0.38);
+      ctx.lineTo(ex + dir * size * 0.22, -size * 0.18);
+      ctx.stroke();
+    });
+    ctx.beginPath();
+    ctx.arc(0, size * 0.35, size * 0.18, 0, Math.PI * 2);
+    ctx.fillStyle = &#x27;#FF6B6B&#x27;;
+    ctx.fill();
+    ctx.stroke();
+  } else if (mood === &#x27;slow&#x27;) {
+    [-1, 1].forEach((dir) =&gt; {
+      const ex = dir * eyeOffset;
+      ctx.beginPath();
+      ctx.moveTo(ex - size * 0.24, 0);
+      ctx.lineTo(ex + size * 0.24, 0);
+      ctx.stroke();
+    });
+    ctx.beginPath();
+    ctx.arc(0, size * 0.26, size * 0.2, 0.15 * Math.PI, 0.85 * Math.PI);
+    ctx.stroke();
+  } else {
+    const blinkCycle = t % 4.2;
+    const isBlink = blinkCycle &gt; 4.02;
+    [-1, 1].forEach((dir) =&gt; {
+      const ex = dir * eyeOffset;
+      if (isBlink) {
+        ctx.beginPath();
+        ctx.moveTo(ex - size * 0.22, 0);
+        ctx.lineTo(ex + size * 0.22, 0);
+        ctx.stroke();
+      } else {
+        ctx.beginPath();
+        ctx.arc(ex, 0, size * 0.22, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = &#x27;#FFFFFF&#x27;;
+        ctx.beginPath();
+        ctx.arc(ex - size * 0.07, -size * 0.07, size * 0.07, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = &#x27;#4A3425&#x27;;
+      }
+    });
+    ctx.beginPath();
+    ctx.arc(0, size * 0.22, size * 0.24, 0.15 * Math.PI, 0.85 * Math.PI);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+function _drawMiniPill(ctx, cx, cy, text, bg, fg) {</pre>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 源程序代码</span>
+    <span>第 31 页 / 共 60 页</span>
+  </header>
+  <pre class="code-body">    this._syncBannerVisibility();
+  }
+  /**
+   * 开启一局全新的无尽挑战（从第 startRound 轮起，默认第 1 轮）
+   */
+  startNewRun(startRound = 1) {
+    this.roundNum = Math.max(1, startRound);
+    this.totalScore = 0;
+    this.perfectsInRun = 0;
+    this.revivesUsed = 0;
+    this.failInfo = null;
+    this.gameOverInfo = null;
+    this.scene = &#x27;PLAY&#x27;;
+    this.modal = null;
+    this.particles.clear();
+    this._prepareRound(this.roundNum);
+    this._syncBannerVisibility();
+  }
+  _prepareRound(roundNum, reuseExistingCfg = false) {
+    this.roundNum = roundNum;
+    if (!reuseExistingCfg) {
+      this.roundCfg = generateRound(roundNum);
+    }
+    this.playPhase = &#x27;READY&#x27;;
+    this.elapsedRealSec = 0;
+    this.clockCsFloat = this.roundCfg.startCs || 0;
+    this.stoppedCs = this.roundCfg.startCs || 0;
+    this.slowActive = false;
+    this.currentSpeedRate = 1.0;
+    this.lastTickHalfSec = -1;
+    this.ringIntensity = 0;
+    this.transitionTimer = 0;
+  }
+  // ==================== 游玩操作逻辑 ====================
+  onPressStartTimer() {
+    if (this.playPhase !== &#x27;READY&#x27;) return;
+    this.playPhase = &#x27;RUNNING&#x27;;
+    this.elapsedRealSec = 0;
+    this.clockCsFloat = this.roundCfg.startCs || 0;
+    this.lastTickHalfSec = 0;
+    this.audio.playStart();
+    this.platform.vibrate(&#x27;light&#x27;, this.storage.data.vibrateEnabled);
+  }
+  onPressStopTimer() {
+    if (this.playPhase !== &#x27;RUNNING&#x27;) return;
+    this.stoppedCs = Math.round(this.clockCsFloat);
+    this.clockCsFloat = this.stoppedCs;
+    this.audio.playStop();
+    const diff = this.stoppedCs - this.roundCfg.targetCs;
+    const absDiff = Math.abs(diff);</pre>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 源程序代码</span>
+    <span>第 32 页 / 共 60 页</span>
+  </header>
+  <pre class="code-body">    // 核心淘汰规则：停表瞬间误差 &gt; 0.50 秒，直接淘汰（不能用微调道具救！）
+    if (absDiff &gt; JUDGE_CONFIG.failOverCs) {
+      this.playPhase = &#x27;ELIMINATED&#x27;;
+      this.audio.playFail();
+      this.platform.vibrate(&#x27;heavy&#x27;, this.storage.data.vibrateEnabled);
+      this.failInfo = {
+        diffCs: diff,
+        absDiffCs: absDiff,
+        targetCs: this.roundCfg.targetCs,
+        stoppedCs: this.stoppedCs
+      };
+      this.particles.addPopup(this.platform.width / 2, this.platform.height * 0.36, `超
+      if (this.revivesUsed &lt; JUDGE_CONFIG.maxRevivesPerRun) {
+        this.modal = &#x27;REVIVE&#x27;;
+      } else {
+        this._finishRunAndShowGameOver();
+      }
+      return;
+    }
+    // 误差 &lt;= 0.50 秒：进入微调确认窗口（可直接使用道具凑 50 分 / 100 分）
+    this.playPhase = &#x27;TWEAK&#x27;;
+    this.platform.vibrate(&#x27;medium&#x27;, this.storage.data.vibrateEnabled);
+    if (diff === 0) {
+      this.ringIntensity = 0.75;
+      this.particles.burstSparkles(this.platform.width / 2, this.platform.height * 0.4
+      this.particles.addPopup(this.platform.width / 2, this.platform.height * 0.35, &#x27;精
+    }
+  }
+  onToggleSlowProp() {
+    if (this.playPhase !== &#x27;READY&#x27;) return;
+    if (this.slowActive) {
+      this.showToast(&#x27;本轮已开启蜗牛慢放 0.5x&#x27;);
+      return;
+    }
+    if (this.storage.getPropCount(&#x27;slow&#x27;) &lt;= 0) {
+      this.openAdPrompt();
+      return;
+    }
+    this.storage.useProp(&#x27;slow&#x27;);
+    this.slowActive = true;
+    this.audio.playSlow();
+    this.platform.vibrate(&#x27;light&#x27;, this.storage.data.vibrateEnabled);
+    this.particles.burstSparkles(this.platform.width / 2, this.platform.height * 0.44,
+    this.showToast(&#x27;蜗牛慢放已开启！本轮计时 0.5 倍速&#x27;);
+  }
+  onUseTweakProp(propKey, deltaCs) {
+    if (this.playPhase !== &#x27;TWEAK&#x27;) return;
+    if (this.storage.getPropCount(propKey) &lt;= 0) {
+      this.openAdPrompt();
+      return;</pre>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 源程序代码</span>
+    <span>第 33 页 / 共 60 页</span>
+  </header>
+  <pre class="code-body">    }
+    const nextCs = Math.max(0, this.stoppedCs + deltaCs);
+    const nextAbsDiff = Math.abs(nextCs - this.roundCfg.targetCs);
+    // 防误操作保护：防止小朋友点反方向把自己调出 0.50 秒淘汰线
+    if (nextAbsDiff &gt; JUDGE_CONFIG.failOverCs) {
+      this.showToast(&#x27;方向点反啦，往目标数字靠近的方向调哦！&#x27;);
+      return;
+    }
+    this.storage.useProp(propKey);
+    this.stoppedCs = nextCs;
+    this.clockCsFloat = nextCs;
+    this.audio.playTweak(deltaCs);
+    this.platform.vibrate(&#x27;light&#x27;, this.storage.data.vibrateEnabled);
+    const label = deltaCs &gt; 0 ? `+${(deltaCs / 100).toFixed(2)}` : `${(deltaCs / 100).
+    const color = deltaCs &gt; 0 ? COLORS.mintDark : COLORS.skyDark;
+    this.particles.addPopup(this.platform.width / 2, this.platform.height * 0.37, labe
+    if (nextCs === this.roundCfg.targetCs) {
+      this.ringIntensity = 0.9;
+      this.audio.playCheckpoint();
+      this.particles.burstSparkles(this.platform.width / 2, this.platform.height * 0.4
+      this.particles.addPopup(this.platform.width / 2, this.platform.height * 0.32, &#x27;完
+    }
+  }
+  onConfirmScore() {
+    if (this.playPhase !== &#x27;TWEAK&#x27;) return;
+    const { stars, points } = this._evaluateCurrentTweak();
+    this.totalScore += points;
+    if (stars === 3) {
+      this.perfectsInRun += 1;
+    }
+    this.lastRoundGain = points;
+    this.ringIntensity = stars &gt;= 3 ? 1.0 : 0.45;
+    this.audio.playWin(stars);
+    this.platform.vibrate(stars &gt;= 3 ? &#x27;heavy&#x27; : &#x27;medium&#x27;, this.storage.data.vibrateEn
+    const W = this.platform.width;
+    this.particles.burstConfetti(W / 2, this.platform.height * 0.4, stars &gt;= 3 ? 52 : 
+    this.particles.addPopup(
+      W / 2,
+      this.platform.height * 0.34,
+      stars === 3 ? &#x27;完美 +100 分！&#x27; : `+${points} 分！`,
+      stars === 3 ? COLORS.sunDark : COLORS.mintDark,
+      24
+    );
+    // 短暂庆祝后自动进入下一轮（无尽模式流畅衔接，不能重玩本轮）
+    this.playPhase = &#x27;TRANSITION&#x27;;
+    this.transitionTimer = 0.72;
+  }
+  openAdPrompt() {
+    this.audio.playClick();
+    this.modal = &#x27;AD_PROMPT&#x27;;</pre>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 源程序代码</span>
+    <span>第 34 页 / 共 60 页</span>
+  </header>
+  <pre class="code-body">  }
+  async onConfirmWatchPropAd() {
+    this.audio.playClick();
+    this.modal = null;
+    const res = await this.ads.showRewardedVideo(&#x27;领取道具大礼包&#x27;);
+    if (res.completed) {
+      this.storage.addProps(AD_CONFIG.rewardPack);
+      this.audio.playReward();
+      this.platform.vibrate(&#x27;medium&#x27;, this.storage.data.vibrateEnabled);
+      this.particles.burstSparkles(this.platform.width / 2, this.platform.height * 0.5
+      const p = AD_CONFIG.rewardPack;
+      this.showToast(`补给到账！±0.10×${p.adjust10}、±0.01×${p.adjust1}、蜗牛×${p.slow}`, 2.4);
+    } else {
+      this.showToast(res.message || &#x27;未完整观看视频，暂未发放道具&#x27;);
+    }
+  }
+  async onConfirmWatchReviveAd() {
+    this.audio.playClick();
+    this.modal = null;
+    const res = await this.ads.showRewardedVideo(&#x27;复活并保留总分&#x27;);
+    if (res.completed) {
+      this.revivesUsed += 1;
+      this.audio.playReward();
+      this.platform.vibrate(&#x27;medium&#x27;, this.storage.data.vibrateEnabled);
+      // 保留总分，重新生成本轮目标并恢复 READY 状态
+      this._prepareRound(this.roundNum, false);
+      this.particles.burstSparkles(this.platform.width / 2, this.platform.height * 0.4
+      this.showToast(`复活成功！保留 ${this.totalScore} 分继续第 ${this.roundNum} 轮！`, 2.4);
+    } else {
+      this.showToast(res.message || &#x27;未完整观看视频，未能复活&#x27;);
+      this.modal = &#x27;REVIVE&#x27;;
+    }
+  }
+  onDeclineRevive() {
+    this.audio.playClick();
+    this._finishRunAndShowGameOver();
+  }
+  _finishRunAndShowGameOver() {
+    const roundsCleared = Math.max(0, this.roundNum - 1);
+    const outcome = this.storage.recordRunFinish(this.totalScore, roundsCleared, this.
+    this.gameOverInfo = {
+      totalScore: this.totalScore,
+      roundsCleared,
+      failedRound: this.roundNum,
+      perfectsInRun: this.perfectsInRun,
+      failInfo: this.failInfo,
+      ...outcome
+    };
+    this.modal = &#x27;GAME_OVER&#x27;;
+    if (outcome.isNewBest &amp;&amp; this.totalScore &gt; 0) {</pre>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 源程序代码</span>
+    <span>第 35 页 / 共 60 页</span>
+  </header>
+  <pre class="code-body">      this.particles.burstConfetti(this.platform.width / 2, this.platform.height * 0.3
+      this.audio.playReward();
+    }
+  }
+  _evaluateCurrentTweak() {
+    const diff = this.stoppedCs - this.roundCfg.targetCs;
+    const absDiff = Math.abs(diff);
+    let stars = 1;
+    if (absDiff === JUDGE_CONFIG.perfectCs) {
+      stars = 3;
+    } else if (absDiff &lt;= JUDGE_CONFIG.star2Cs) {
+      stars = 2;
+    } else if (absDiff &lt;= JUDGE_CONFIG.star1Cs) {
+      stars = 1;
+    } else {
+      stars = 0;
+    }
+    const points = JUDGE_CONFIG.pointsByStars[stars] || 0;
+    return { diff, absDiff, stars, points };
+  }
+  // ==================== 主循环更新 ====================
+  update(dt) {
+    this.animTime += dt;
+    this.particles.update(dt);
+    this.ads.update(dt);
+    if (this.toast.life &gt; 0) {
+      this.toast.life = Math.max(0, this.toast.life - dt);
+    }
+    if (this.ringIntensity &gt; 0) {
+      this.ringIntensity = Math.max(0, this.ringIntensity - dt * 0.48);
+    }
+    if (this.scene === &#x27;PLAY&#x27; &amp;&amp; this.playPhase === &#x27;TRANSITION&#x27;) {
+      this.transitionTimer -= dt;
+      if (this.transitionTimer &lt;= 0) {
+        this._prepareRound(this.roundNum + 1);
+      }
+      return;
+    }
+    if (this.scene === &#x27;PLAY&#x27; &amp;&amp; this.playPhase === &#x27;RUNNING&#x27; &amp;&amp; !this.ads.simState.ac
+      this.elapsedRealSec += dt;
+      const baseRate = getRoundSpeedRate(this.roundCfg, this.elapsedRealSec);
+      const finalRate = baseRate * (this.slowActive ? JUDGE_CONFIG.slowFactor : 1.0);
+      this.currentSpeedRate = baseRate;
+      const deltaCs = dt * 100 * finalRate;
+      if (this.roundCfg.isReverse) {
+        this.clockCsFloat = Math.max(0, this.clockCsFloat - deltaCs);
+      } else {
+        this.clockCsFloat += deltaCs;
+      }
+      // 每经过 0.5 秒响一次清脆机械滴答节拍</pre>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 源程序代码</span>
+    <span>第 36 页 / 共 60 页</span>
+  </header>
+  <pre class="code-body">      const movedCs = this.roundCfg.isReverse
+        ? Math.max(0, this.roundCfg.startCs - this.clockCsFloat)
+        : this.clockCsFloat;
+      const halfSecIndex = Math.floor(movedCs / 50);
+      if (halfSecIndex &gt; this.lastTickHalfSec) {
+        this.lastTickHalfSec = halfSecIndex;
+        this.audio.playTick(halfSecIndex % 2 === 0);
+      }
+      // 边界自动停表防呆保护
+      if (this.roundCfg.isReverse &amp;&amp; this.clockCsFloat &lt;= 0) {
+        this.clockCsFloat = 0;
+        this.onPressStopTimer();
+      } else if (!this.roundCfg.isReverse &amp;&amp; this.clockCsFloat &gt;= 2000) {
+        this.clockCsFloat = 2000;
+        this.onPressStopTimer();
+      }
+    }
+  }
+  // ==================== 渲染总控 ====================
+  render() {
+    const ctx = this.platform.ctx;
+    const W = this.platform.width;
+    const H = this.platform.height;
+    this.ui.clear();
+    this._drawBackground(ctx, W, H);
+    if (this.scene === &#x27;HOME&#x27;) {
+      this._renderHome(ctx, W, H);
+    } else if (this.scene === &#x27;RANK&#x27;) {
+      this._renderRank(ctx, W, H);
+    } else if (this.scene === &#x27;PLAY&#x27;) {
+      this._renderPlay(ctx, W, H);
+    }
+    this.particles.render(ctx);
+    if (this.modal === &#x27;HELP&#x27;) {
+      this._renderHelpModal(ctx, W, H);
+    } else if (this.modal === &#x27;AD_PROMPT&#x27;) {
+      this._renderAdPromptModal(ctx, W, H);
+    } else if (this.modal === &#x27;REVIVE&#x27;) {
+      this._renderReviveModal(ctx, W, H);
+    } else if (this.modal === &#x27;GAME_OVER&#x27;) {
+      this._renderGameOverModal(ctx, W, H);
+    }
+    if (this.ads.simState.active) {
+      this._renderSimAdOverlay(ctx, W, H);
+    }
+    if (this.toast.life &gt; 0) {
+      this._renderToast(ctx, W);
+    }
+  }
+  _drawBackground(ctx, W, H) {</pre>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 源程序代码</span>
+    <span>第 37 页 / 共 60 页</span>
+  </header>
+  <pre class="code-body">    const grad = ctx.createLinearGradient(0, 0, 0, H);
+    if (this.scene === &#x27;PLAY&#x27;) {
+      grad.addColorStop(0, this.roundCfg.tier.bgTint);
+      grad.addColorStop(1, &#x27;#FFF8EE&#x27;);
+    } else {
+      grad.addColorStop(0, COLORS.bgTop);
+      grad.addColorStop(1, COLORS.bgBottom);
+    }
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, H);
+    ctx.save();
+    ctx.fillStyle = &#x27;rgba(255, 255, 255, 0.45)&#x27;;
+    const bubbles = [
+      { x: W * 0.14, y: H * 0.14, r: 34 },
+      { x: W * 0.88, y: H * 0.22, r: 46 },
+      { x: W * 0.1, y: H * 0.72, r: 42 },
+      { x: W * 0.86, y: H * 0.8, r: 30 }
+    ];
+    bubbles.forEach((b, idx) =&gt; {
+      const dy = Math.sin(this.animTime * 0.9 + idx * 1.5) * 6;
+      ctx.beginPath();
+      ctx.arc(b.x, b.y + dy, b.r, 0, Math.PI * 2);
+      ctx.fill();
+    });
+    ctx.restore();
+  }
+  // ==================== 首页渲染 ====================
+  _renderHome(ctx, W, H) {
+    const top = this.platform.safeTop;
+    const bottom = H - this.platform.safeBottom;
+    // 顶部栏：历史最高分徽章 + 声音/震动开关
+    const bestPill = { x: 18, y: top, w: 142, h: 36 };
+    drawCard(ctx, bestPill.x, bestPill.y, bestPill.w, bestPill.h, {
+      radius: 18,
+      fill: &#x27;#FFFFFF&#x27;,
+      border: &#x27;#F5DCB8&#x27;
+    });
+    drawStar(ctx, bestPill.x + 20, bestPill.y + 18, 10, true);
+    ctx.font = &#x27;800 14px -apple-system, &quot;PingFang SC&quot;, sans-serif&#x27;;
+    ctx.fillStyle = COLORS.textMain;
+    ctx.textAlign = &#x27;left&#x27;;
+    ctx.textBaseline = &#x27;middle&#x27;;
+    ctx.fillText(`最高 ${this.storage.data.bestScore} 分`, bestPill.x + 36, bestPill.y + 
+    const rightLimit = W - Math.max(18, this.platform.capsuleRight);
+    const vibRect = { x: rightLimit - 40, y: top, w: 38, h: 36 };
+    const sndRect = { x: vibRect.x - 46, y: top, w: 38, h: 36 };
+    this._drawIconToggle(ctx, sndRect, &#x27;home_sound&#x27;, this.storage.data.soundEnabled ? 
+      const on = this.storage.toggleSound();
+      if (on) this.audio.playClick();
+      this.showToast(on ? &#x27;音效已开启&#x27; : &#x27;音效已关闭&#x27;);</pre>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 源程序代码</span>
+    <span>第 38 页 / 共 60 页</span>
+  </header>
+  <pre class="code-body">    });
+    this._drawIconToggle(ctx, vibRect, &#x27;home_vib&#x27;, this.storage.data.vibrateEnabled ? 
+      const on = this.storage.toggleVibrate();
+      this.audio.playClick();
+      if (on) this.platform.vibrate(&#x27;light&#x27;, true);
+      this.showToast(on ? &#x27;震动反馈已开启&#x27; : &#x27;震动反馈已关闭&#x27;);
+    });
+    // 标题区
+    const titleY = top + 74;
+    ctx.save();
+    ctx.textAlign = &#x27;center&#x27;;
+    ctx.textBaseline = &#x27;middle&#x27;;
+    ctx.font = &#x27;900 40px -apple-system, &quot;PingFang SC&quot;, &quot;Helvetica Neue&quot;, sans-serif&#x27;;
+    ctx.lineWidth = 8;
+    ctx.strokeStyle = &#x27;#FFFFFF&#x27;;
+    ctx.strokeText(GAME_INFO.name, W / 2, titleY);
+    ctx.fillStyle = COLORS.coral;
+    ctx.fillText(GAME_INFO.name, W / 2, titleY);
+    ctx.font = &#x27;700 14px -apple-system, &quot;PingFang SC&quot;, sans-serif&#x27;;
+    ctx.fillStyle = COLORS.textSub;
+    ctx.fillText(GAME_INFO.subtitle, W / 2, titleY + 34);
+    ctx.restore();
+    // 中央展示卡通大闹钟 + 首页「3 步秒懂图解卡」
+    const bannerReserve = this.ads.isRealBannerEnabled() ? 66 : 16;
+    const buttonsTop = bottom - bannerReserve - 134;
+    const guideH = 74;
+    const guideTop = buttonsTop - guideH - 14;
+    const clockAreaTop = titleY + 54;
+    const clockAvailH = Math.max(136, guideTop - clockAreaTop);
+    const clockR = Math.min(W * 0.25, clockAvailH * 0.37, 94);
+    const clockCy = clockAreaTop + clockAvailH * 0.52;
+    const demoCs = Math.round((this.animTime * 100) % 1000);
+    drawCartoonAlarmClock(ctx, {
+      cx: W / 2,
+      cy: clockCy,
+      radius: clockR,
+      displayCs: demoCs,
+      targetCs: 500,
+      shellColor: COLORS.coral,
+      shellDark: COLORS.coralDark,
+      bellColor: COLORS.sun,
+      mood: &#x27;idle&#x27;,
+      ringIntensity: (this.animTime % 5) &lt; 0.55 ? 0.55 : 0,
+      animTime: this.animTime
+    });
+    // 首页「3 步秒懂图解卡」：让第一次打开的新手 3 秒看懂玩法与 10/50/100 计分
+    this._renderHomeThreeStepGuide(ctx, W, guideTop, guideH);
+    // 主按钮组
+    const btnW = Math.min(310, W - 40);
+    const btnX = (W - btnW) / 2;</pre>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 源程序代码</span>
+    <span>第 39 页 / 共 60 页</span>
+  </header>
+  <pre class="code-body">    const startRect = { x: btnX, y: buttonsTop, w: btnW, h: 60 };
+    drawCandyButton(ctx, startRect, {
+      label: &#x27;开始无尽挑战&#x27;,
+      subLabel: this.storage.data.bestScore &gt; 0
+        ? `历史纪录：${this.storage.data.bestScore} 分（坚持 ${this.storage.data.bestRound} 轮）`
+        : &#x27;越往后怪招越多，看你能冲多少分！&#x27;,
+      bg: COLORS.coral,
+      shadow: COLORS.coralDark,
+      fontSize: 20,
+      pressed: this.ui.isPressed(&#x27;home_start&#x27;)
+    });
+    this.ui.register(&#x27;home_start&#x27;, startRect, () =&gt; {
+      this.audio.playClick();
+      this.startNewRun(1);
+    });
+    const halfW = (btnW - 14) / 2;
+    const rankRect = { x: btnX, y: buttonsTop + 74, w: halfW, h: 50 };
+    drawCandyButton(ctx, rankRect, {
+      label: &#x27;好友排行榜&#x27;,
+      bg: COLORS.mint,
+      shadow: COLORS.mintDark,
+      fontSize: 16,
+      pressed: this.ui.isPressed(&#x27;home_rank&#x27;)
+    });
+    this.ui.register(&#x27;home_rank&#x27;, rankRect, () =&gt; this.goRank());
+    const helpRect = { x: btnX + halfW + 14, y: buttonsTop + 74, w: halfW, h: 50 };
+    drawCandyButton(ctx, helpRect, {
+      label: &#x27;详细规则&#x27;,
+      bg: COLORS.sun,
+      shadow: COLORS.sunDark,
+      textColor: COLORS.textMain,
+      fontSize: 16,
+      pressed: this.ui.isPressed(&#x27;home_help&#x27;)
+    });
+    this.ui.register(&#x27;home_help&#x27;, helpRect, () =&gt; {
+      this.audio.playClick();
+      this.modal = &#x27;HELP&#x27;;
+    });
+    this._renderBannerPlaceholder(ctx, W, bottom - 52);
+  }
+  _renderHomeThreeStepGuide(ctx, W, y, h) {
+    const x = 18;
+    const w = W - 36;
+    drawCard(ctx, x, y, w, h, {
+      radius: 18,
+      fill: &#x27;#FFFFFF&#x27;,
+      border: &#x27;#F3D9B8&#x27;,
+      borderWidth: 2
+    });
+    const steps = [</pre>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 源程序代码</span>
+    <span>第 40 页 / 共 60 页</span>
+  </header>
+  <pre class="code-body">      { num: &#x27;1&#x27;, title: &#x27;看目标时刻&#x27;, desc: &#x27;盯紧大数字&#x27;, bg: &#x27;#6B4EFF&#x27; },
+      { num: &#x27;2&#x27;, title: &#x27;一键点停表&#x27;, desc: &#x27;±0.50秒内过关&#x27;, bg: &#x27;#FF6B6B&#x27; },
+      { num: &#x27;3&#x27;, title: &#x27;越准分越高&#x27;, desc: &#x27;10/50/100分!&#x27;, bg: &#x27;#F59E0B&#x27; }
+    ];
+    const colW = w / 3;
+    steps.forEach((s, idx) =&gt; {
+      const cx = x + colW * (idx + 0.5);
+      // 圆形步骤编号
+      ctx.beginPath();
+      ctx.arc(cx - 32, y + 24, 10, 0, Math.PI * 2);
+      ctx.fillStyle = s.bg;
+      ctx.fill();
+      ctx.font = &#x27;900 12px -apple-system, &quot;PingFang SC&quot;, sans-serif&#x27;;
+      ctx.fillStyle = &#x27;#FFFFFF&#x27;;
+      ctx.textAlign = &#x27;center&#x27;;
+      ctx.textBaseline = &#x27;middle&#x27;;
+      ctx.fillText(s.num, cx - 32, y + 24.5);
+      // 步骤标题
+      ctx.textAlign = &#x27;left&#x27;;
+      ctx.font = &#x27;800 12px -apple-system, &quot;PingFang SC&quot;, sans-serif&#x27;;
+      ctx.fillStyle = COLORS.textMain;
+      ctx.fillText(s.title, cx - 18, y + 24.5);
+      // 步骤小字
+      ctx.textAlign = &#x27;center&#x27;;
+      ctx.font = &#x27;700 11px -apple-system, &quot;PingFang SC&quot;, sans-serif&#x27;;
+      ctx.fillStyle = idx === 2 ? &#x27;#C76B00&#x27; : COLORS.textSub;
+      ctx.fillText(s.desc, cx, y + 52);
+      // 步骤间小箭头
+      if (idx &lt; 2) {
+        const ax = x + colW * (idx + 1);
+        ctx.font = &#x27;800 13px sans-serif&#x27;;
+        ctx.fillStyle = &#x27;#DFC3A3&#x27;;
+        ctx.fillText(&#x27;›&#x27;, ax, y + h / 2);
+      }
+    });
+  }
+  // ==================== 好友排行榜渲染 ====================
+  _renderRank(ctx, W, H) {
+    const top = this.platform.safeTop;
+    const bottom = H - this.platform.safeBottom;
+    const backRect = { x: 16, y: top, w: 68, h: 36 };
+    drawCandyButton(ctx, backRect, {
+      label: &#x27;返回&#x27;,
+      bg: &#x27;#FFFFFF&#x27;,
+      shadow: &#x27;#E5D3BE&#x27;,
+      textColor: COLORS.textMain,
+      radius: 14,
+      fontSize: 14,
+      pressed: this.ui.isPressed(&#x27;rank_back&#x27;)
+    });</pre>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 源程序代码</span>
+    <span>第 41 页 / 共 60 页</span>
+  </header>
+  <pre class="code-body">    this.ui.register(&#x27;rank_back&#x27;, backRect, () =&gt; this.goHome());
+    ctx.font = &#x27;800 20px -apple-system, &quot;PingFang SC&quot;, sans-serif&#x27;;
+    ctx.fillStyle = COLORS.textMain;
+    ctx.textAlign = &#x27;center&#x27;;
+    ctx.textBaseline = &#x27;middle&#x27;;
+    ctx.fillText(&#x27;好友最高分榜&#x27;, W / 2, top + 18);
+    // 排行榜主容器
+    const boxTop = top + 54;
+    const inviteH = 50;
+    const bannerReserve = 62;
+    const boxH = Math.max(300, bottom - bannerReserve - inviteH - 22 - boxTop);
+    const boxRect = { x: 18, y: boxTop, w: W - 36, h: boxH };
+    drawCard(ctx, boxRect.x, boxRect.y, boxRect.w, boxRect.h, {
+      radius: 22,
+      fill: &#x27;#FFFDF8&#x27;,
+      border: &#x27;#F2DCBE&#x27;,
+      borderWidth: 2
+    });
+    if (this.platform.isWeChat &amp;&amp; this.platform.sharedCanvas) {
+      // 微信小游戏环境：直接把开放数据域共享画布贴入卡片
+      try {
+        ctx.drawImage(this.platform.sharedCanvas, boxRect.x + 6, boxRect.y + 10, boxRe
+      } catch (e) {
+        // ignore
+      }
+    } else {
+      // 浏览器预览环境：展示融合本人实时最高分的趣味模拟好友榜
+      const list = [
+        ...MOCK_FRIENDS,
+        { nickname: &#x27;我（当前纪录）&#x27;, score: this.storage.data.bestScore, isSelf: true }
+      ].sort((a, b) =&gt; b.score - a.score);
+      ctx.font = &#x27;600 11px -apple-system, &quot;PingFang SC&quot;, sans-serif&#x27;;
+      ctx.fillStyle = COLORS.textLight;
+      ctx.textAlign = &#x27;center&#x27;;
+      ctx.fillText(&#x27;本地预览展示模拟好友榜 · 微信真机自动拉取真实微信好友排名&#x27;, W / 2, boxTop + 20);
+      const listTop = boxTop + 36;
+      const gap = 8;
+      const rowH = Math.min(54, Math.floor((boxH - 50 - gap * 5) / 6));
+      const medalColors = [&#x27;#FFB800&#x27;, &#x27;#A7B4C2&#x27;, &#x27;#D9895B&#x27;];
+      list.slice(0, 6).forEach((item, idx) =&gt; {
+        const ry = listTop + idx * (rowH + gap);
+        drawCard(ctx, boxRect.x + 12, ry, boxRect.w - 24, rowH, {
+          radius: 14,
+          fill: item.isSelf ? &#x27;#FFF5D6&#x27; : &#x27;#FFFFFF&#x27;,
+          border: item.isSelf ? COLORS.starGold : &#x27;#EFE0CE&#x27;,
+          borderWidth: item.isSelf ? 2.5 : 1.5,
+          shadow: null
+        });
+        const cx = boxRect.x + 38;
+        const cy = ry + rowH / 2;</pre>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 源程序代码</span>
+    <span>第 42 页 / 共 60 页</span>
+  </header>
+  <pre class="code-body">        ctx.beginPath();
+        ctx.arc(cx, cy, 14, 0, Math.PI * 2);
+        ctx.fillStyle = medalColors[idx] || &#x27;#E7D8C9&#x27;;
+        ctx.fill();
+        ctx.font = &#x27;800 14px -apple-system, &quot;PingFang SC&quot;, sans-serif&#x27;;
+        ctx.fillStyle = idx &lt; 3 ? &#x27;#FFFFFF&#x27; : COLORS.textSub;
+        ctx.textAlign = &#x27;center&#x27;;
+        ctx.textBaseline = &#x27;middle&#x27;;
+        ctx.fillText(String(idx + 1), cx, cy + 0.5);
+        ctx.textAlign = &#x27;left&#x27;;
+        ctx.font = item.isSelf ? &#x27;800 15px -apple-system, &quot;PingFang SC&quot;, sans-serif&#x27; :
+        ctx.fillStyle = COLORS.textMain;
+        ctx.fillText(item.nickname, cx + 26, cy + 0.5);
+        ctx.textAlign = &#x27;right&#x27;;
+        ctx.font = &#x27;900 17px &quot;DIN Alternate&quot;, &quot;Avenir Next&quot;, sans-serif&#x27;;
+        ctx.fillStyle = item.isSelf ? COLORS.coralDark : COLORS.textMain;
+        ctx.fillText(`${item.score} 分`, boxRect.x + boxRect.w - 24, cy + 0.5);
+      });
+    }
+    // 底部邀请好友按钮
+    const inviteRect = { x: 24, y: boxTop + boxH + 14, w: W - 48, h: inviteH };
+    drawCandyButton(ctx, inviteRect, {
+      label: &#x27;邀请微信好友来比拼&#x27;,
+      bg: COLORS.coral,
+      shadow: COLORS.coralDark,
+      radius: 18,
+      fontSize: 17,
+      pressed: this.ui.isPressed(&#x27;rank_invite&#x27;)
+    });
+    this.ui.register(&#x27;rank_invite&#x27;, inviteRect, () =&gt; {
+      this.audio.playClick();
+      const title = this.storage.data.bestScore &gt; 0
+        ? `我在《停准那一秒》最高拿了 ${this.storage.data.bestScore} 分！越往后闹钟越怪，敢来破纪录吗？`
+        : &#x27;这个闹钟越往后越怪！来《停准那一秒》比比谁的总分最高！&#x27;;
+      if (!this.platform.share(title)) {
+        this.showToast(&#x27;微信小游戏真机中将直接拉起好友转发卡片！&#x27;);
+      }
+    });
+    this._renderBannerPlaceholder(ctx, W, bottom - 52);
+  }
+  // ==================== 无尽游玩界面渲染 ====================
+  _renderPlay(ctx, W, H) {
+    const top = this.platform.safeTop;
+    const bottom = H - this.platform.safeBottom;
+    const tier = this.roundCfg.tier;
+    // 1. 顶部 HUD：主页按钮 + 当前轮次 + 实时总分大胶囊
+    const homeRect = { x: 14, y: top, w: 60, h: 34 };
+    drawCandyButton(ctx, homeRect, {
+      label: &#x27;主页&#x27;,
+      bg: &#x27;#FFFFFF&#x27;,</pre>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 源程序代码</span>
+    <span>第 43 页 / 共 60 页</span>
+  </header>
+  <pre class="code-body">      shadow: &#x27;#E5D3BE&#x27;,
+      textColor: COLORS.textMain,
+      radius: 12,
+      fontSize: 13,
+      pressed: this.ui.isPressed(&#x27;play_home&#x27;)
+    });
+    this.ui.register(&#x27;play_home&#x27;, homeRect, () =&gt; this.goHome());
+    // 中央轮数与阶段名
+    ctx.textAlign = &#x27;center&#x27;;
+    ctx.textBaseline = &#x27;middle&#x27;;
+    ctx.font = &#x27;900 18px -apple-system, &quot;PingFang SC&quot;, sans-serif&#x27;;
+    ctx.fillStyle = COLORS.textMain;
+    ctx.fillText(`第 ${this.roundNum} 轮`, W / 2, top + 11);
+    ctx.font = &#x27;700 11px -apple-system, &quot;PingFang SC&quot;, sans-serif&#x27;;
+    ctx.fillStyle = tier.shellDark;
+    ctx.fillText(`${tier.name} · 最高 ${this.storage.data.bestScore} 分`, W / 2, top + 29
+    // 右侧总分胶囊（根据分数位数动态撑宽，避开微信胶囊）
+    ctx.font = &#x27;900 15px &quot;DIN Alternate&quot;, &quot;Avenir Next&quot;, sans-serif&#x27;;
+    const scoreText = `${this.totalScore} 分`;
+    const scoreW = Math.max(96, Math.ceil(ctx.measureText(scoreText).width + 44));
+    const scoreX = W - Math.max(14, this.platform.capsuleRight) - scoreW;
+    drawCard(ctx, scoreX, top, scoreW, 34, {
+      radius: 17,
+      fill: &#x27;#FFF6D8&#x27;,
+      border: COLORS.starGold,
+      borderWidth: 2,
+      shadow: null
+    });
+    drawStar(ctx, scoreX + 17, top + 17, 8.5, true);
+    ctx.textAlign = &#x27;left&#x27;;
+    ctx.fillStyle = &#x27;#B87200&#x27;;
+    ctx.fillText(scoreText, scoreX + 31, top + 18);
+    // 2. 方案 A · 高对比度实心撞色「目标时刻」大看板
+    const targetCardY = top + 44;
+    const targetCardH = 74;
+    const targetCard = { x: 16, y: targetCardY, w: W - 32, h: targetCardH };
+    this._renderSolidTargetCard(ctx, targetCard, tier);
+    // 3. 方案 A · 明黄斜纹高警示「本轮怪招」横幅（带专属图标与实心大徽章）
+    const gimmickBoxY = targetCardY + targetCardH + 10;
+    const gimmicks = this.roundCfg.gimmicks;
+    const gimmickBoxH = gimmicks.length === 0 ? 36 : (gimmicks.length === 1 ? 62 : 80)
+    this._renderGimmickBanner(ctx, W, gimmickBoxY, gimmickBoxH, gimmicks);
+    // 4. 中央卡通大闹钟（全程零遮挡，支持倒计时、变速与蹦迪摇摆）
+    const controlsH = this.playPhase === &#x27;TWEAK&#x27; ? 196 : 146;
+    const isFirstRunGuide = this.storage.data.totalRuns === 0 &amp;&amp; this.roundNum === 1 &amp;
+    const guideReserve = isFirstRunGuide ? 32 : 0;
+    const controlsTop = bottom - controlsH;
+    const clockTop = gimmickBoxY + gimmickBoxH + 8;
+    const clockAvailH = Math.max(150, controlsTop - guideReserve - clockTop);
+    const clockR = Math.min(W * 0.28, clockAvailH * 0.36, 108);</pre>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 源程序代码</span>
+    <span>第 44 页 / 共 60 页</span>
+  </header>
+  <pre class="code-body">    const clockCy = clockTop + clockAvailH * 0.54;
+    let wobbleX = 0;
+    let wobbleY = 0;
+    let wobbleAngle = 0;
+    if (this.playPhase === &#x27;RUNNING&#x27; &amp;&amp; this.roundCfg.wobbleAmpX &gt; 0) {
+      const t = this.elapsedRealSec * this.roundCfg.wobbleFreq;
+      wobbleX = Math.sin(t) * this.roundCfg.wobbleAmpX;
+      wobbleY = Math.abs(Math.cos(t * 1.5)) * -7;
+      wobbleAngle = Math.sin(t * 0.9) * this.roundCfg.wobbleAngle;
+    }
+    let mood = &#x27;idle&#x27;;
+    if (this.playPhase === &#x27;RUNNING&#x27;) {
+      if (this.slowActive || this.currentSpeedRate &lt; 0.92) mood = &#x27;slow&#x27;;
+      else if (this.currentSpeedRate &gt; 1.08) mood = &#x27;fast&#x27;;
+      else if (this.roundCfg.wobbleAmpX &gt; 0) mood = &#x27;wobble&#x27;;
+      else mood = &#x27;running&#x27;;
+    } else if (this.playPhase === &#x27;TWEAK&#x27; || this.playPhase === &#x27;TRANSITION&#x27;) {
+      const ev = this._evaluateCurrentTweak();
+      if (ev.stars === 3) mood = &#x27;perfect&#x27;;
+      else mood = &#x27;happy&#x27;;
+    } else if (this.playPhase === &#x27;ELIMINATED&#x27;) {
+      mood = &#x27;dizzy&#x27;;
+    }
+    const displayCs = this.playPhase === &#x27;RUNNING&#x27; ? Math.round(this.clockCsFloat) : t
+    drawCartoonAlarmClock(ctx, {
+      cx: W / 2,
+      cy: clockCy,
+      radius: clockR,
+      displayCs,
+      targetCs: this.roundCfg.targetCs,
+      shellColor: tier.shellColor,
+      shellDark: tier.shellDark,
+      bellColor: tier.bellColor,
+      mood,
+      ringIntensity: this.ringIntensity,
+      isReverse: this.roundCfg.isReverse,
+      wobbleX,
+      wobbleY,
+      wobbleAngle,
+      speedRate: this.playPhase === &#x27;RUNNING&#x27; ? this.currentSpeedRate : 1.0,
+      slowActive: this.slowActive,
+      animTime: this.animTime
+    });
+    // 首次第 1 轮轻指引气泡（老玩家自动不显示）
+    if (isFirstRunGuide) {
+      this._renderFirstRunBubble(ctx, W, controlsTop - 32);
+    }
+    // 5. 底部操作区
+    if (this.playPhase === &#x27;READY&#x27;) {
+      this._renderReadyControls(ctx, W, controlsTop);</pre>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 源程序代码</span>
+    <span>第 45 页 / 共 60 页</span>
+  </header>
+  <pre class="code-body">    } else if (this.playPhase === &#x27;RUNNING&#x27;) {
+      this._renderRunningControls(ctx, W, controlsTop);
+    } else if (this.playPhase === &#x27;TWEAK&#x27;) {
+      this._renderTweakControls(ctx, W, controlsTop);
+    } else if (this.playPhase === &#x27;TRANSITION&#x27;) {
+      this._renderTransitionBanner(ctx, W, controlsTop);
+    }
+  }
+  _renderSolidTargetCard(ctx, rect, tier) {
+    const { x, y, w, h } = rect;
+    ctx.save();
+    // 立体深色底边
+    roundRect(ctx, x, y + 4, w, h, 20);
+    ctx.fillStyle = tier.shellDark;
+    ctx.fill();
+    // 高饱和渐变实心卡面
+    const grad = ctx.createLinearGradient(x, y, x + w, y + h);
+    grad.addColorStop(0, tier.shellDark);
+    grad.addColorStop(1, tier.shellColor);
+    roundRect(ctx, x, y, w, h, 20);
+    ctx.fillStyle = grad;
+    ctx.fill();
+    // 顶部柔和光泽
+    roundRect(ctx, x + 8, y + 4, w - 16, 18, 10);
+    ctx.fillStyle = &#x27;rgba(255, 255, 255, 0.14)&#x27;;
+    ctx.fill();
+    // 左上角半透明胶囊标签
+    const tagText = this.roundCfg.isReverse ? `目标时刻 · 从 ${formatCs(this.roundCfg.start
+    ctx.font = &#x27;800 12px -apple-system, &quot;PingFang SC&quot;, sans-serif&#x27;;
+    const tagW = ctx.measureText(tagText).width + 18;
+    roundRect(ctx, x + 14, y + 11, tagW, 22, 11);
+    ctx.fillStyle = &#x27;rgba(255, 255, 255, 0.22)&#x27;;
+    ctx.fill();
+    ctx.fillStyle = &#x27;#FFFFFF&#x27;;
+    ctx.textAlign = &#x27;left&#x27;;
+    ctx.textBaseline = &#x27;middle&#x27;;
+    ctx.fillText(tagText, x + 23, y + 22.5);
+    // 左下角 100 / 50 / 10 三档高亮得分小胶囊
+    const pills = [
+      { text: &#x27;0.00=+100&#x27;, bg: &#x27;#FFD54F&#x27;, fg: &#x27;#4A2B00&#x27; },
+      { text: &#x27;≤0.10=+50&#x27;, bg: &#x27;rgba(255,255,255,0.24)&#x27;, fg: &#x27;#FFFFFF&#x27; },
+      { text: &#x27;≤0.50=+10&#x27;, bg: &#x27;rgba(255,255,255,0.16)&#x27;, fg: &#x27;#FFF6EA&#x27; }
+    ];
+    let px = x + 14;
+    const py = y + 43;
+    ctx.font = &#x27;800 10.5px -apple-system, &quot;PingFang SC&quot;, sans-serif&#x27;;
+    pills.forEach((p) =&gt; {
+      const pw = ctx.measureText(p.text).width + 11;
+      roundRect(ctx, px, py, pw, 20, 7);
+      ctx.fillStyle = p.bg;</pre>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 源程序代码</span>
+    <span>第 46 页 / 共 60 页</span>
+  </header>
+  <pre class="code-body">      ctx.fill();
+      ctx.fillStyle = p.fg;
+      ctx.textAlign = &#x27;center&#x27;;
+      ctx.fillText(p.text, px + pw / 2, py + 10.5);
+      px += pw + 5;
+    });
+    // 右侧 42px 超大白色高亮目标数字
+    ctx.textAlign = &#x27;right&#x27;;
+    ctx.textBaseline = &#x27;middle&#x27;;
+    ctx.font = &#x27;900 42px &quot;DIN Alternate&quot;, &quot;Avenir Next&quot;, monospace&#x27;;
+    ctx.fillStyle = &#x27;rgba(0, 0, 0, 0.2)&#x27;;
+    ctx.fillText(formatCs(this.roundCfg.targetCs), x + w - 14, y + h / 2 + 4);
+    ctx.fillStyle = &#x27;#FFFFFF&#x27;;
+    ctx.fillText(formatCs(this.roundCfg.targetCs), x + w - 14, y + h / 2 + 1);
+    ctx.restore();
+  }
+  _renderGimmickBanner(ctx, W, y, h, gimmicks) {
+    const x = 16;
+    const w = W - 32;
+    // 热身轮（无怪招）：简洁暖色引导条
+    if (!gimmicks || gimmicks.length === 0) {
+      drawCard(ctx, x, y, w, h, {
+        radius: 14,
+        fill: &#x27;#FFF4DE&#x27;,
+        border: &#x27;#F2C98A&#x27;,
+        borderWidth: 2,
+        shadow: null
+      });
+      ctx.save();
+      ctx.font = &#x27;800 13px -apple-system, &quot;PingFang SC&quot;, sans-serif&#x27;;
+      ctx.fillStyle = &#x27;#8F5710&#x27;;
+      ctx.textAlign = &#x27;center&#x27;;
+      ctx.textBaseline = &#x27;middle&#x27;;
+      ctx.fillText(this.roundCfg.tip, W / 2, y + h / 2 + 0.5);
+      ctx.restore();
+      return;
+    }
+    // 方案 A：明黄斜纹警示底板 + 实心高对比怪招图标大徽章
+    const pulse = this.playPhase === &#x27;READY&#x27; ? 1 + Math.sin(this.animTime * 4.5) * 0.0
+    ctx.save();
+    ctx.translate(W / 2, y + h / 2);
+    ctx.scale(pulse, pulse);
+    ctx.translate(-W / 2, -(y + h / 2));
+    // 明黄斜纹底板裁剪绘制
+    ctx.save();
+    roundRect(ctx, x, y, w, h, 16);
+    ctx.fillStyle = &#x27;#FFC83D&#x27;;
+    ctx.fill();
+    ctx.clip();
+    ctx.fillStyle = &#x27;#FFB319&#x27;;</pre>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 源程序代码</span>
+    <span>第 47 页 / 共 60 页</span>
+  </header>
+  <pre class="code-body">    for (let sx = x - h; sx &lt; x + w + h; sx += 22) {
+      ctx.beginPath();
+      ctx.moveTo(sx, y + h);
+      ctx.lineTo(sx + 10, y + h);
+      ctx.lineTo(sx + 10 + h * 0.85, y);
+      ctx.lineTo(sx + h * 0.85, y);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+    // 警示区粗深橙外框
+    roundRect(ctx, x, y, w, h, 16);
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = &#x27;#D98200&#x27;;
+    ctx.stroke();
+    if (gimmicks.length === 1) {
+      const g = gimmicks[0];
+      // 左侧实心高饱和大徽章 + 右侧醒目操作提示
+      const badgeW = 148;
+      const badgeH = 44;
+      const bx = x + 9;
+      const by = y + (h - badgeH) / 2;
+      roundRect(ctx, bx, by + 3, badgeW, badgeH, 13);
+      ctx.fillStyle = g.solidDark;
+      ctx.fill();
+      roundRect(ctx, bx, by, badgeW, badgeH, 13);
+      ctx.fillStyle = g.solidBg;
+      ctx.fill();
+      const iconCx = bx + 23;
+      const iconCy = by + badgeH / 2;
+      ctx.beginPath();
+      ctx.arc(iconCx, iconCy, 15, 0, Math.PI * 2);
+      ctx.fillStyle = &#x27;#FFFFFF&#x27;;
+      ctx.fill();
+      drawGimmickIcon(ctx, g.type, iconCx, iconCy, 11.5);
+      ctx.textAlign = &#x27;left&#x27;;
+      ctx.textBaseline = &#x27;middle&#x27;;
+      ctx.font = &#x27;900 16px -apple-system, &quot;PingFang SC&quot;, sans-serif&#x27;;
+      ctx.fillStyle = &#x27;#FFFFFF&#x27;;
+      ctx.fillText(g.label, bx + 44, iconCy + 0.5);
+      // 右侧深棕粗体醒目提示
+      ctx.font = &#x27;800 12px -apple-system, &quot;PingFang SC&quot;, sans-serif&#x27;;
+      ctx.fillStyle = &#x27;#4A2500&#x27;;
+      drawWrappedText(ctx, this.roundCfg.tip, bx + badgeW + 10, y + 22, w - badgeW - 2
+    } else {
+      // 多重怪招叠加：醒目深棕警示标题 + 2~3 个高对比实心图标徽章
+      ctx.textAlign = &#x27;center&#x27;;
+      ctx.textBaseline = &#x27;middle&#x27;;
+      ctx.font = &#x27;900 13px -apple-system, &quot;PingFang SC&quot;, sans-serif&#x27;;
+      ctx.fillStyle = &#x27;#4A2500&#x27;;</pre>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 源程序代码</span>
+    <span>第 48 页 / 共 60 页</span>
+  </header>
+  <pre class="code-body">      ctx.fillText(`⚡ 怪招警示 · 本轮 ${gimmicks.length} 项叠加！（数字全程可见）`, W / 2, y + 15);
+      const innerPad = 10;
+      const gap = 8;
+      const itemW = (w - innerPad * 2 - gap * (gimmicks.length - 1)) / gimmicks.length
+      const itemY = y + 27;
+      const itemH = 42;
+      const isThree = gimmicks.length &gt;= 3;
+      gimmicks.forEach((g, idx) =&gt; {
+        const ix = x + innerPad + idx * (itemW + gap);
+        roundRect(ctx, ix, itemY + 3, itemW, itemH, 12);
+        ctx.fillStyle = g.solidDark;
+        ctx.fill();
+        roundRect(ctx, ix, itemY, itemW, itemH, 12);
+        ctx.fillStyle = g.solidBg;
+        ctx.fill();
+        const iconR = isThree ? 12.5 : 14.5;
+        const iconCx = ix + iconR + 7;
+        const iconCy = itemY + itemH / 2;
+        ctx.beginPath();
+        ctx.arc(iconCx, iconCy, iconR, 0, Math.PI * 2);
+        ctx.fillStyle = &#x27;#FFFFFF&#x27;;
+        ctx.fill();
+        drawGimmickIcon(ctx, g.type, iconCx, iconCy, isThree ? 9.5 : 11);
+        ctx.textAlign = &#x27;left&#x27;;
+        ctx.textBaseline = &#x27;middle&#x27;;
+        ctx.font = `900 ${isThree ? 13 : 15}px -apple-system, &quot;PingFang SC&quot;, sans-seri
+        ctx.fillStyle = &#x27;#FFFFFF&#x27;;
+        const text = isThree ? (g.shortLabel || g.label) : g.label;
+        ctx.fillText(text, iconCx + iconR + 6, iconCy + 0.5);
+      });
+    }
+    ctx.restore();
+  }
+  _renderFirstRunBubble(ctx, W, y) {
+    const text = this.playPhase === &#x27;READY&#x27;
+      ? &#x27;👇 新手指引：看好上方目标数字，点「开始计时」再点「停！」&#x27;
+      : &#x27;✨ 新手指引：可用 ±0.10 / ±0.01 调到 0.00 拿 +100 分！&#x27;;
+    ctx.save();
+    ctx.font = &#x27;800 12px -apple-system, &quot;PingFang SC&quot;, sans-serif&#x27;;
+    const tw = ctx.measureText(text).width;
+    const pw = Math.min(W - 28, tw + 24);
+    const px = (W - pw) / 2;
+    roundRect(ctx, px, y, pw, 26, 13);
+    ctx.fillStyle = &#x27;#4A3425&#x27;;
+    ctx.fill();
+    ctx.fillStyle = &#x27;#FFE066&#x27;;
+    ctx.textAlign = &#x27;center&#x27;;
+    ctx.textBaseline = &#x27;middle&#x27;;
+    ctx.fillText(text, W / 2, y + 13.5);
+    ctx.restore();</pre>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 源程序代码</span>
+    <span>第 49 页 / 共 60 页</span>
+  </header>
+  <pre class="code-body">  }
+  _renderReadyControls(ctx, W, yTop) {
+    const pad = 22;
+    const btnW = W - pad * 2;
+    const slowCount = this.storage.getPropCount(&#x27;slow&#x27;);
+    const adReady = this.ads.isRealRewardedEnabled();
+    const slowRect = { x: pad, y: yTop + 4, w: btnW, h: 48 };
+    drawCandyButton(ctx, slowRect, {
+      label: this.slowActive ? &#x27;蜗牛慢放已开启（本轮 0.5x 慢速）&#x27; : &#x27;使用「蜗牛慢放」0.5x&#x27;,
+      bg: this.slowActive ? COLORS.sky : &#x27;#FFFFFF&#x27;,
+      shadow: this.slowActive ? COLORS.skyDark : &#x27;#DFCBB4&#x27;,
+      textColor: this.slowActive ? &#x27;#FFFFFF&#x27; : COLORS.skyDark,
+      radius: 16,
+      fontSize: 15,
+      pressed: this.ui.isPressed(&#x27;prop_slow&#x27;),
+      badge: this.slowActive ? &#x27;生效中&#x27; : (slowCount &gt; 0 ? `×${slowCount}` : (adReady ? &#x27;
+      badgeBg: this.slowActive ? COLORS.mintDark : (slowCount &gt; 0 ? COLORS.skyDark : C
+    });
+    this.ui.register(&#x27;prop_slow&#x27;, slowRect, () =&gt; this.onToggleSlowProp());
+    const startRect = { x: pad, y: yTop + 68, w: btnW, h: 66 };
+    drawCandyButton(ctx, startRect, {
+      label: &#x27;开始计时&#x27;,
+      subLabel: &#x27;每轮仅 1 次机会 · 超过 0.50 秒即淘汰！&#x27;,
+      bg: COLORS.mint,
+      shadow: COLORS.mintDark,
+      radius: 22,
+      fontSize: 22,
+      pressed: this.ui.isPressed(&#x27;btn_start&#x27;)
+    });
+    this.ui.register(&#x27;btn_start&#x27;, startRect, () =&gt; this.onPressStartTimer());
+  }
+  _renderRunningControls(ctx, W, yTop) {
+    const pad = 22;
+    const btnW = W - pad * 2;
+    ctx.save();
+    ctx.textAlign = &#x27;center&#x27;;
+    ctx.textBaseline = &#x27;middle&#x27;;
+    ctx.font = &#x27;700 14px -apple-system, &quot;PingFang SC&quot;, sans-serif&#x27;;
+    ctx.fillStyle = this.roundCfg.tier.shellDark;
+    ctx.fillText(`盯紧目标 ${formatCs(this.roundCfg.targetCs)}，按下瞬间锁定时间！`, W / 2, yTop + 2
+    ctx.restore();
+    const stopRect = { x: pad, y: yTop + 50, w: btnW, h: 82 };
+    drawCandyButton(ctx, stopRect, {
+      label: &#x27;停 ！&#x27;,
+      subLabel: &#x27;控制在 ±0.50 秒以内即可得分晋级&#x27;,
+      bg: COLORS.coral,
+      shadow: COLORS.coralDark,
+      radius: 24,
+      fontSize: 28,
+      pressed: this.ui.isPressed(&#x27;btn_stop&#x27;)</pre>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 源程序代码</span>
+    <span>第 50 页 / 共 60 页</span>
+  </header>
+  <pre class="code-body">    });
+    this.ui.register(&#x27;btn_stop&#x27;, stopRect, () =&gt; this.onPressStopTimer(), { triggerOnD
+  }
+  _renderTweakControls(ctx, W, yTop) {
+    const pad = 16;
+    const innerW = W - pad * 2;
+    const ev = this._evaluateCurrentTweak();
+    // 1. 当前误差与预计得分条
+    const infoRect = { x: pad, y: yTop, w: innerW, h: 46 };
+    drawCard(ctx, infoRect.x, infoRect.y, infoRect.w, infoRect.h, {
+      radius: 14,
+      fill: ev.stars === 3 ? &#x27;#FFF8DB&#x27; : &#x27;#FFFFFF&#x27;,
+      border: ev.stars === 3 ? COLORS.starGold : &#x27;#EFE0CE&#x27;
+    });
+    ctx.textAlign = &#x27;left&#x27;;
+    ctx.textBaseline = &#x27;middle&#x27;;
+    ctx.font = &#x27;800 13.5px -apple-system, &quot;PingFang SC&quot;, sans-serif&#x27;;
+    if (ev.stars === 3) {
+      ctx.fillStyle = COLORS.sunDark;
+      ctx.fillText(&#x27;🎯 完美 0.00秒 · 拿满 +100 分！&#x27;, infoRect.x + 12, infoRect.y + 23);
+    } else {
+      ctx.fillStyle = ev.stars === 2 ? COLORS.mintDark : COLORS.coralDark;
+      ctx.fillText(`误差 ${formatDiffCs(ev.diff)} · +${ev.points} 分（可调至100分）`, infoRect.
+    }
+    drawStarsRow(ctx, infoRect.x + infoRect.w - 42, infoRect.y + 23, ev.stars, 8.5, 19
+    // 2. 四个微调道具按钮：-0.10, -0.01, +0.01, +0.10
+    const gap = 8;
+    const btnW = (innerW - gap * 3) / 4;
+    const tweakY = yTop + 58;
+    const c10 = this.storage.getPropCount(&#x27;adjust10&#x27;);
+    const c1 = this.storage.getPropCount(&#x27;adjust1&#x27;);
+    const tweaks = [
+      { id: &#x27;tw_m10&#x27;, label: &#x27;-0.10&#x27;, key: &#x27;adjust10&#x27;, delta: -10, count: c10, bg: COL
+      { id: &#x27;tw_m1&#x27;,  label: &#x27;-0.01&#x27;, key: &#x27;adjust1&#x27;,  delta: -1,  count: c1,  bg: COL
+      { id: &#x27;tw_p1&#x27;,  label: &#x27;+0.01&#x27;, key: &#x27;adjust1&#x27;,  delta: 1,   count: c1,  bg: COL
+      { id: &#x27;tw_p10&#x27;, label: &#x27;+0.10&#x27;, key: &#x27;adjust10&#x27;, delta: 10,  count: c10, bg: COL
+    ];
+    const adReady = this.ads.isRealRewardedEnabled();
+    tweaks.forEach((t, idx) =&gt; {
+      const rect = { x: pad + idx * (btnW + gap), y: tweakY, w: btnW, h: 52 };
+      const needRefill = t.count &lt;= 0;
+      drawCandyButton(ctx, rect, {
+        label: t.label,
+        subLabel: &#x27;秒&#x27;,
+        bg: t.bg,
+        shadow: t.sh,
+        radius: 14,
+        fontSize: 16,
+        pressed: this.ui.isPressed(t.id),
+        badge: needRefill ? (adReady ? &#x27;视频&#x27; : &#x27;补给&#x27;) : `×${t.count}`,</pre>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 源程序代码</span>
+    <span>第 51 页 / 共 60 页</span>
+  </header>
+  <pre class="code-body">        badgeBg: needRefill ? COLORS.peach : &#x27;#4A3425&#x27;
+      });
+      this.ui.register(t.id, rect, () =&gt; this.onUseTweakProp(t.key, t.delta));
+    });
+    // 3. 确认得分进入下一轮（无重玩按钮！）
+    const submitRect = { x: pad, y: yTop + 126, w: innerW, h: 58 };
+    const isPerfect = ev.stars === 3;
+    drawCandyButton(ctx, submitRect, {
+      label: isPerfect
+        ? `拿下 +100 分 · 进入第 ${this.roundNum + 1} 轮！`
+        : `确认 +${ev.points} 分 · 进入第 ${this.roundNum + 1} 轮`,
+      bg: isPerfect ? COLORS.sun : COLORS.mint,
+      shadow: isPerfect ? COLORS.sunDark : COLORS.mintDark,
+      textColor: isPerfect ? COLORS.textMain : &#x27;#FFFFFF&#x27;,
+      radius: 18,
+      fontSize: 18,
+      pressed: this.ui.isPressed(&#x27;btn_confirm&#x27;)
+    });
+    this.ui.register(&#x27;btn_confirm&#x27;, submitRect, () =&gt; this.onConfirmScore());
+  }
+  _renderTransitionBanner(ctx, W, yTop) {
+    const pad = 28;
+    const rect = { x: pad, y: yTop + 44, w: W - pad * 2, h: 64 };
+    drawCard(ctx, rect.x, rect.y, rect.w, rect.h, {
+      radius: 20,
+      fill: &#x27;#FFF7DB&#x27;,
+      border: COLORS.starGold,
+      borderWidth: 2.5
+    });
+    ctx.textAlign = &#x27;center&#x27;;
+    ctx.textBaseline = &#x27;middle&#x27;;
+    ctx.font = &#x27;900 20px -apple-system, &quot;PingFang SC&quot;, sans-serif&#x27;;
+    ctx.fillStyle = COLORS.sunDark;
+    ctx.fillText(`得分 +${this.lastRoundGain}！正在进入第 ${this.roundNum + 1} 轮…`, W / 2, rec
+  }
+  // ==================== 弹窗渲染 ====================
+  _renderHelpModal(ctx, W, H) {
+    this._drawModalBackdrop(ctx, W, H);
+    const cw = Math.min(340, W - 36);
+    const ch = 424;
+    const cx = (W - cw) / 2;
+    const cy = (H - ch) / 2;
+    drawCard(ctx, cx, cy, cw, ch, { radius: 24, fill: &#x27;#FFFDF8&#x27;, border: COLORS.sun, b
+    ctx.textAlign = &#x27;center&#x27;;
+    ctx.textBaseline = &#x27;middle&#x27;;
+    ctx.font = &#x27;900 22px -apple-system, &quot;PingFang SC&quot;, sans-serif&#x27;;
+    ctx.fillStyle = COLORS.coral;
+    ctx.fillText(&#x27;《停准那一秒》无尽规则&#x27;, W / 2, cy + 36);
+    const adReady = this.ads.isRealRewardedEnabled();
+    const rules = [</pre>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 源程序代码</span>
+    <span>第 52 页 / 共 60 页</span>
+  </header>
+  <pre class="code-body">      &#x27;1. 无总关卡上限！看准目标时刻点「开始」再点「停！」，每轮不可重玩。&#x27;,
+      &#x27;2. 拉开分差计分：0.00秒 = 3星(+100分)，≤ 0.10秒 = 2星(+50分)，≤ 0.50秒 = 1星(+10分)。&#x27;,
+      adReady
+        ? &#x27;3. 停表瞬间误差超过 0.50秒 即淘汰结算总分（每局有 1 次看视频复活机会）。&#x27;
+        : &#x27;3. 停表瞬间误差超过 0.50秒 即淘汰结算总分（每局赠送 1 次免费复活机会）。&#x27;,
+      &#x27;4. 误差在 0.50秒 以内时，可用 ±0.10秒 和 ±0.01秒 道具把低分调成 +100分满分！&#x27;,
+      &#x27;5. 数字全程零遮挡，轮数越高越烧脑：倒计时反走、突然加速/减速、忽快忽慢、蹦迪摇摆甚至多重叠加！&#x27;
+    ];
+    ctx.textAlign = &#x27;left&#x27;;
+    ctx.font = &#x27;600 13px -apple-system, &quot;PingFang SC&quot;, sans-serif&#x27;;
+    ctx.fillStyle = COLORS.textMain;
+    let y = cy + 74;
+    rules.forEach((line) =&gt; {
+      y = drawWrappedText(ctx, line, cx + 22, y, cw - 44, 19) + 25;
+    });
+    const okRect = { x: cx + 36, y: cy + ch - 66, w: cw - 72, h: 48 };
+    drawCandyButton(ctx, okRect, {
+      label: &#x27;明白啦，冲高分！&#x27;,
+      bg: COLORS.mint,
+      shadow: COLORS.mintDark,
+      radius: 16,
+      fontSize: 17,
+      pressed: this.ui.isPressed(&#x27;help_ok&#x27;)
+    });
+    this.ui.register(&#x27;help_ok&#x27;, okRect, () =&gt; {
+      this.audio.playClick();
+      this.modal = null;
+    });
+  }
+  _renderAdPromptModal(ctx, W, H) {
+    this._drawModalBackdrop(ctx, W, H);
+    const cw = Math.min(330, W - 40);
+    const ch = 310;
+    const cx = (W - cw) / 2;
+    const cy = (H - ch) / 2;
+    drawCard(ctx, cx, cy, cw, ch, { radius: 24, fill: &#x27;#FFFDF8&#x27;, border: COLORS.peach,
+    ctx.textAlign = &#x27;center&#x27;;
+    ctx.textBaseline = &#x27;middle&#x27;;
+    ctx.font = &#x27;900 21px -apple-system, &quot;PingFang SC&quot;, sans-serif&#x27;;
+    ctx.fillStyle = COLORS.peachDark;
+    ctx.fillText(&#x27;道具补给站&#x27;, W / 2, cy + 36);
+    const adReady = this.ads.isRealRewardedEnabled();
+    ctx.font = &#x27;600 14px -apple-system, &quot;PingFang SC&quot;, sans-serif&#x27;;
+    ctx.fillStyle = COLORS.textSub;
+    ctx.fillText(adReady ? &#x27;当前道具用完啦！免费看一段小视频&#x27; : &#x27;当前道具用完啦！&#x27;, W / 2, cy + 72);
+    ctx.fillText(&#x27;即可一次性领取跨局道具大礼包：&#x27;, W / 2, cy + 94);
+    const pack = AD_CONFIG.rewardPack;
+    const boxRect = { x: cx + 22, y: cy + 116, w: cw - 44, h: 66 };
+    drawCard(ctx, boxRect.x, boxRect.y, boxRect.w, boxRect.h, {
+      radius: 14,</pre>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 源程序代码</span>
+    <span>第 53 页 / 共 60 页</span>
+  </header>
+  <pre class="code-body">      fill: &#x27;#FFF4E6&#x27;,
+      border: &#x27;#F5D6B3&#x27;,
+      shadow: null
+    });
+    ctx.font = &#x27;800 15px -apple-system, &quot;PingFang SC&quot;, sans-serif&#x27;;
+    ctx.fillStyle = COLORS.textMain;
+    ctx.fillText(`±0.10秒 ×${pack.adjust10}   ±0.01秒 ×${pack.adjust1}   蜗牛 ×${pack.slow
+    const watchRect = { x: cx + 24, y: cy + 198, w: cw - 48, h: 48 };
+    drawCandyButton(ctx, watchRect, {
+      label: adReady ? &#x27;看视频免费领取&#x27; : &#x27;免费领取道具补给包&#x27;,
+      bg: COLORS.coral,
+      shadow: COLORS.coralDark,
+      radius: 16,
+      fontSize: 16,
+      pressed: this.ui.isPressed(&#x27;ad_watch&#x27;)
+    });
+    this.ui.register(&#x27;ad_watch&#x27;, watchRect, () =&gt; this.onConfirmWatchPropAd());
+    const cancelRect = { x: cx + 64, y: cy + 258, w: cw - 128, h: 36 };
+    drawCandyButton(ctx, cancelRect, {
+      label: &#x27;暂不需要&#x27;,
+      bg: &#x27;#F3EAE0&#x27;,
+      shadow: &#x27;#DFD2C3&#x27;,
+      textColor: COLORS.textSub,
+      radius: 12,
+      fontSize: 13,
+      pressed: this.ui.isPressed(&#x27;ad_cancel&#x27;)
+    });
+    this.ui.register(&#x27;ad_cancel&#x27;, cancelRect, () =&gt; {
+      this.audio.playClick();
+      this.modal = null;
+    });
+  }
+  _renderReviveModal(ctx, W, H) {
+    this._drawModalBackdrop(ctx, W, H);
+    const cw = Math.min(336, W - 36);
+    const ch = 330;
+    const cx = (W - cw) / 2;
+    const cy = (H - ch) / 2;
+    drawCard(ctx, cx, cy, cw, ch, { radius: 26, fill: &#x27;#FFFDF8&#x27;, border: COLORS.coral,
+    ctx.textAlign = &#x27;center&#x27;;
+    ctx.textBaseline = &#x27;middle&#x27;;
+    ctx.font = &#x27;900 23px -apple-system, &quot;PingFang SC&quot;, sans-serif&#x27;;
+    ctx.fillStyle = COLORS.coralDark;
+    ctx.fillText(&#x27;哎呀！超过 0.50 秒啦&#x27;, W / 2, cy + 40);
+    const f = this.failInfo;
+    const statRect = { x: cx + 22, y: cy + 68, w: cw - 44, h: 84 };
+    drawCard(ctx, statRect.x, statRect.y, statRect.w, statRect.h, {
+      radius: 16,
+      fill: &#x27;#FFF3F1&#x27;,
+      border: &#x27;#F7CFC9&#x27;,</pre>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 源程序代码</span>
+    <span>第 54 页 / 共 60 页</span>
+  </header>
+  <pre class="code-body">      shadow: null
+    });
+    ctx.font = &#x27;700 14px -apple-system, &quot;PingFang SC&quot;, sans-serif&#x27;;
+    ctx.fillStyle = COLORS.textMain;
+    ctx.fillText(`目标 ${formatCs(f.targetCs)}   你的停表 ${formatCs(f.stoppedCs)}`, W / 2, 
+    ctx.font = &#x27;800 16px -apple-system, &quot;PingFang SC&quot;, sans-serif&#x27;;
+    ctx.fillStyle = COLORS.danger;
+    ctx.fillText(`本轮误差 ${formatDiffCs(f.diffCs)}（当前已攒 ${this.totalScore} 分）`, W / 2, s
+    ctx.font = &#x27;600 13px -apple-system, &quot;PingFang SC&quot;, sans-serif&#x27;;
+    ctx.fillStyle = COLORS.textSub;
+    ctx.fillText(&#x27;每局可复活 1 次，保留当前总分重打本轮！&#x27;, W / 2, cy + 176);
+    const reviveRect = { x: cx + 24, y: cy + 198, w: cw - 48, h: 54 };
+    drawCandyButton(ctx, reviveRect, {
+      label: this.ads.isRealRewardedEnabled() ? &#x27;看视频复活 · 保留总分继续&#x27; : &#x27;免费复活 · 保留总分继续&#x27;,
+      bg: COLORS.mint,
+      shadow: COLORS.mintDark,
+      radius: 18,
+      fontSize: 16,
+      pressed: this.ui.isPressed(&#x27;revive_watch&#x27;)
+    });
+    this.ui.register(&#x27;revive_watch&#x27;, reviveRect, () =&gt; this.onConfirmWatchReviveAd());
+    const endRect = { x: cx + 52, y: cy + 266, w: cw - 104, h: 40 };
+    drawCandyButton(ctx, endRect, {
+      label: &#x27;结束本局 · 查看总分&#x27;,
+      bg: &#x27;#F3EAE0&#x27;,
+      shadow: &#x27;#DFD2C3&#x27;,
+      textColor: COLORS.textSub,
+      radius: 14,
+      fontSize: 14,
+      pressed: this.ui.isPressed(&#x27;revive_end&#x27;)
+    });
+    this.ui.register(&#x27;revive_end&#x27;, endRect, () =&gt; this.onDeclineRevive());
+  }
+  _renderGameOverModal(ctx, W, H) {
+    if (!this.gameOverInfo) return;
+    this._drawModalBackdrop(ctx, W, H);
+    const info = this.gameOverInfo;
+    const cw = Math.min(342, W - 34);
+    const ch = 406;
+    const cx = (W - cw) / 2;
+    const cy = (H - ch) / 2;
+    drawCard(ctx, cx, cy, cw, ch, {
+      radius: 26,
+      fill: &#x27;#FFFDF8&#x27;,
+      border: info.isNewBest &amp;&amp; info.totalScore &gt; 0 ? COLORS.starGold : COLORS.coral,
+      borderWidth: 3
+    });
+    ctx.textAlign = &#x27;center&#x27;;
+    ctx.textBaseline = &#x27;middle&#x27;;
+    ctx.font = &#x27;800 16px -apple-system, &quot;PingFang SC&quot;, sans-serif&#x27;;</pre>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 源程序代码</span>
+    <span>第 55 页 / 共 60 页</span>
+  </header>
+  <pre class="code-body">    ctx.fillStyle = COLORS.textSub;
+    ctx.fillText(&#x27;本局无尽挑战结束&#x27;, W / 2, cy + 34);
+    // 超大总分展示
+    ctx.font = &#x27;900 54px &quot;DIN Alternate&quot;, &quot;Avenir Next&quot;, sans-serif&#x27;;
+    ctx.fillStyle = COLORS.coral;
+    ctx.fillText(`${info.totalScore}`, W / 2 - 14, cy + 88);
+    ctx.font = &#x27;800 20px -apple-system, &quot;PingFang SC&quot;, sans-serif&#x27;;
+    ctx.fillStyle = COLORS.textMain;
+    const scoreW = ctx.measureText(`${info.totalScore}`).width;
+    ctx.fillText(&#x27;分&#x27;, W / 2 + Math.max(24, scoreW * 0.9), cy + 94);
+    if (info.isNewBest &amp;&amp; info.totalScore &gt; 0) {
+      const tagW = 148;
+      roundRect(ctx, W / 2 - tagW / 2, cy + 124, tagW, 24, 12);
+      ctx.fillStyle = &#x27;#FFF0B8&#x27;;
+      ctx.fill();
+      ctx.font = &#x27;800 12px -apple-system, &quot;PingFang SC&quot;, sans-serif&#x27;;
+      ctx.fillStyle = &#x27;#B87200&#x27;;
+      ctx.fillText(&#x27;🎉 突破个人历史新纪录！&#x27;, W / 2, cy + 136);
+    }
+    // 战绩摘要卡片
+    const statRect = { x: cx + 22, y: cy + 158, w: cw - 44, h: 92 };
+    drawCard(ctx, statRect.x, statRect.y, statRect.w, statRect.h, {
+      radius: 16,
+      fill: &#x27;#FFF6EB&#x27;,
+      border: &#x27;#F2DEC6&#x27;,
+      shadow: null
+    });
+    ctx.font = &#x27;700 14px -apple-system, &quot;PingFang SC&quot;, sans-serif&#x27;;
+    ctx.fillStyle = COLORS.textMain;
+    ctx.fillText(`成功闯过 ${info.roundsCleared} 轮 · 完美 0.00 共 ${info.perfectsInRun} 次`, W
+    ctx.font = &#x27;600 13px -apple-system, &quot;PingFang SC&quot;, sans-serif&#x27;;
+    ctx.fillStyle = COLORS.textSub;
+    ctx.fillText(`历史最高分：${info.bestScore} 分（最高 ${info.bestRound} 轮）`, W / 2, statRect.
+    if (info.failInfo) {
+      ctx.font = &#x27;600 12px -apple-system, &quot;PingFang SC&quot;, sans-serif&#x27;;
+      ctx.fillStyle = COLORS.danger;
+      ctx.fillText(`止步第 ${info.failedRound} 轮（目标 ${formatCs(info.failInfo.targetCs)}，停
+    }
+    // 再来一局
+    const replayRect = { x: cx + 24, y: cy + 268, w: cw - 48, h: 54 };
+    drawCandyButton(ctx, replayRect, {
+      label: &#x27;再来一局 · 刷新纪录&#x27;,
+      bg: COLORS.coral,
+      shadow: COLORS.coralDark,
+      radius: 18,
+      fontSize: 18,
+      pressed: this.ui.isPressed(&#x27;go_replay&#x27;)
+    });
+    this.ui.register(&#x27;go_replay&#x27;, replayRect, () =&gt; {
+      this.audio.playClick();</pre>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 源程序代码</span>
+    <span>第 56 页 / 共 60 页</span>
+  </header>
+  <pre class="code-body">      this.startNewRun(1);
+    });
+    // 好友排行榜 + 炫耀给好友
+    const subY = cy + 336;
+    const subW = (cw - 48 - 12) / 2;
+    const rankRect = { x: cx + 24, y: subY, w: subW, h: 46 };
+    drawCandyButton(ctx, rankRect, {
+      label: &#x27;好友排行榜&#x27;,
+      bg: COLORS.mint,
+      shadow: COLORS.mintDark,
+      radius: 14,
+      fontSize: 15,
+      pressed: this.ui.isPressed(&#x27;go_rank&#x27;)
+    });
+    this.ui.register(&#x27;go_rank&#x27;, rankRect, () =&gt; this.goRank());
+    const shareRect = { x: cx + 24 + subW + 12, y: subY, w: subW, h: 46 };
+    drawCandyButton(ctx, shareRect, {
+      label: &#x27;炫耀给好友&#x27;,
+      bg: COLORS.sun,
+      shadow: COLORS.sunDark,
+      textColor: COLORS.textMain,
+      radius: 14,
+      fontSize: 15,
+      pressed: this.ui.isPressed(&#x27;go_share&#x27;)
+    });
+    this.ui.register(&#x27;go_share&#x27;, shareRect, () =&gt; {
+      this.audio.playClick();
+      const shareText = `我在《停准那一秒》坚持了 ${info.roundsCleared} 轮，狂砍 ${info.totalScore} 分！
+      if (!this.platform.share(shareText)) {
+        this.showToast(&#x27;微信小游戏真机中将直接拉起好友转发卡片！&#x27;);
+      }
+    });
+  }
+  _renderSimAdOverlay(ctx, W, H) {
+    this.ui.clear();
+    ctx.save();
+    ctx.fillStyle = &#x27;rgba(20, 18, 28, 0.92)&#x27;;
+    ctx.fillRect(0, 0, W, H);
+    const remain = Math.max(0, Math.ceil(this.ads.simState.duration - this.ads.simStat
+    const progress = Math.min(1, this.ads.simState.elapsed / this.ads.simState.duratio
+    ctx.textAlign = &#x27;center&#x27;;
+    ctx.textBaseline = &#x27;middle&#x27;;
+    ctx.font = &#x27;800 22px -apple-system, &quot;PingFang SC&quot;, sans-serif&#x27;;
+    ctx.fillStyle = &#x27;#FFFFFF&#x27;;
+    ctx.fillText(&#x27;激励视频播放中（本地模拟）&#x27;, W / 2, H * 0.42);
+    ctx.font = &#x27;600 14px -apple-system, &quot;PingFang SC&quot;, sans-serif&#x27;;
+    ctx.fillStyle = &#x27;#CFC9DD&#x27;;
+    ctx.fillText(`还有 ${remain} 秒即可「${this.ads.simState.reason}」`, W / 2, H * 0.48);
+    const barW = Math.min(260, W - 80);
+    const barX = (W - barW) / 2;</pre>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 源程序代码</span>
+    <span>第 57 页 / 共 60 页</span>
+  </header>
+  <pre class="code-body">    const barY = H * 0.54;
+    roundRect(ctx, barX, barY, barW, 12, 6);
+    ctx.fillStyle = &#x27;rgba(255, 255, 255, 0.2)&#x27;;
+    ctx.fill();
+    roundRect(ctx, barX, barY, Math.max(12, barW * progress), 12, 6);
+    ctx.fillStyle = COLORS.sun;
+    ctx.fill();
+    ctx.font = &#x27;500 12px -apple-system, &quot;PingFang SC&quot;, sans-serif&#x27;;
+    ctx.fillStyle = &#x27;#9992AB&#x27;;
+    ctx.fillText(&#x27;开通微信流量主后，在 src/config.js 填入 adUnitId 即切换真实广告&#x27;, W / 2, H * 0.62);
+    const closeRect = { x: W - 92, y: this.platform.safeTop, w: 74, h: 32 };
+    drawCandyButton(ctx, closeRect, {
+      label: &#x27;取消&#x27;,
+      bg: &#x27;#4D465E&#x27;,
+      shadow: &#x27;#322D40&#x27;,
+      radius: 12,
+      fontSize: 13
+    });
+    this.ui.register(&#x27;sim_ad_cancel&#x27;, closeRect, () =&gt; this.ads.cancelSimulated());
+    ctx.restore();
+  }
+  _drawModalBackdrop(ctx, W, H) {
+    this.ui.clear();
+    ctx.save();
+    ctx.fillStyle = &#x27;rgba(54, 38, 26, 0.52)&#x27;;
+    ctx.fillRect(0, 0, W, H);
+    ctx.restore();
+  }
+  _drawIconToggle(ctx, rect, id, text, active, onClick) {
+    drawCandyButton(ctx, rect, {
+      label: text,
+      bg: active ? &#x27;#FFFFFF&#x27; : &#x27;#EFE5D9&#x27;,
+      shadow: active ? &#x27;#E5D3BE&#x27; : &#x27;#D5C7B8&#x27;,
+      textColor: active ? COLORS.coral : COLORS.textLight,
+      radius: 12,
+      fontSize: 14,
+      pressed: this.ui.isPressed(id)
+    });
+    this.ui.register(id, rect, onClick);
+  }
+  _renderBannerPlaceholder(ctx, W, y) {
+    // V1.0 过审干净模式：未开通真实 Banner 广告时不绘制任何“广告预留位”占位文字，保持画面清爽合规
+    if (!this.ads.isRealBannerEnabled() &amp;&amp; !AD_CONFIG.enableSimAdInPreview) return;
+    if (this.ads.isRealBannerEnabled()) return;
+    const bw = Math.min(320, W - 36);
+    const bx = (W - bw) / 2;
+    drawCard(ctx, bx, y, bw, 44, {
+      radius: 12,
+      fill: &#x27;rgba(255, 255, 255, 0.72)&#x27;,
+      border: &#x27;#ECDCC8&#x27;,</pre>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 源程序代码</span>
+    <span>第 58 页 / 共 60 页</span>
+  </header>
+  <pre class="code-body">      borderWidth: 1.5,
+      shadow: null
+    });
+    ctx.font = &#x27;600 11px -apple-system, &quot;PingFang SC&quot;, sans-serif&#x27;;
+    ctx.fillStyle = COLORS.textLight;
+    ctx.textAlign = &#x27;center&#x27;;
+    ctx.textBaseline = &#x27;middle&#x27;;
+    ctx.fillText(&#x27;Banner 广告位&#x27;, W / 2, y + 22);
+  }
+  _renderToast(ctx, W) {
+    const alpha = this.toast.life &lt; 0.35 ? this.toast.life / 0.35 : 1;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.font = &#x27;700 13px -apple-system, &quot;PingFang SC&quot;, sans-serif&#x27;;
+    const tw = ctx.measureText(this.toast.text).width;
+    const pw = Math.min(W - 36, tw + 34);
+    const ph = 34;
+    const px = (W - pw) / 2;
+    const py = this.platform.safeTop + 4;
+    roundRect(ctx, px, py, pw, ph, 17);
+    ctx.fillStyle = &#x27;rgba(74, 52, 37, 0.9)&#x27;;
+    ctx.fill();
+    ctx.fillStyle = &#x27;#FFFFFF&#x27;;
+    ctx.textAlign = &#x27;center&#x27;;
+    ctx.textBaseline = &#x27;middle&#x27;;
+    ctx.fillText(this.toast.text, W / 2, py + ph / 2 + 0.5);
+    ctx.restore();
+  }
+}
+// ==================== 文件：src/openDataContext/index.js ====================
+/**
+ * 微信小游戏开放数据域（好友排行榜渲染）
+ * 零后端服务器即可直接拉取并渲染微信好友的历史最高分排名。
+ */
+const CLOUD_SCORE_KEY = &#x27;diandian_best_score&#x27;;
+let cachedFriends = [];
+let sharedCanvas = null;
+let ctx = null;
+function initCanvas() {
+  if (!sharedCanvas &amp;&amp; typeof wx !== &#x27;undefined&#x27; &amp;&amp; typeof wx.getSharedCanvas === &#x27;fun
+    sharedCanvas = wx.getSharedCanvas();
+    ctx = sharedCanvas.getContext(&#x27;2d&#x27;);
+  }
+}
+function roundRect(c, x, y, w, h, r) {
+  const radius = Math.min(r, w / 2, h / 2);
+  c.beginPath();
+  c.moveTo(x + radius, y);
+  c.arcTo(x + w, y, x + w, y + h, radius);
+  c.arcTo(x + w, y + h, x, y + h, radius);</pre>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 源程序代码</span>
+    <span>第 59 页 / 共 60 页</span>
+  </header>
+  <pre class="code-body">  c.arcTo(x, y + h, x, y, radius);
+  c.arcTo(x, y, x + w, y, radius);
+  c.closePath();
+}
+function parseScore(kvList) {
+  if (!Array.isArray(kvList)) return 0;
+  const item = kvList.find((k) =&gt; k.key === CLOUD_SCORE_KEY);
+  if (!item || !item.value) return 0;
+  try {
+    const parsed = JSON.parse(item.value);
+    if (parsed &amp;&amp; parsed.wxgame &amp;&amp; typeof parsed.wxgame.score === &#x27;number&#x27;) {
+      return parsed.wxgame.score;
+    }
+    const num = Number(item.value);
+    return Number.isFinite(num) ? num : 0;
+  } catch (e) {
+    const num = Number(item.value);
+    return Number.isFinite(num) ? num : 0;
+  }
+}
+function renderList(list) {
+  initCanvas();
+  if (!ctx || !sharedCanvas) return;
+  const W = sharedCanvas.width;
+  const H = sharedCanvas.height;
+  ctx.clearRect(0, 0, W, H);
+  if (!list || list.length === 0) {
+    ctx.fillStyle = &#x27;#8C6E58&#x27;;
+    ctx.font = &#x27;700 28px sans-serif&#x27;;
+    ctx.textAlign = &#x27;center&#x27;;
+    ctx.textBaseline = &#x27;middle&#x27;;
+    ctx.fillText(&#x27;暂无好友成绩，快去邀请好友比拼吧！&#x27;, W / 2, H / 2);
+    return;
+  }
+  const pad = 16;
+  const rowH = Math.min(104, Math.floor((H - pad * 2) / 6) - 10);
+  const gap = 12;
+  const topList = list.slice(0, 6);
+  topList.forEach((item, idx) =&gt; {
+    const y = pad + idx * (rowH + gap);
+    roundRect(ctx, pad, y, W - pad * 2, rowH, 24);
+    ctx.fillStyle = idx === 0 ? &#x27;#FFF6DB&#x27; : &#x27;#FFFFFF&#x27;;
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = idx === 0 ? &#x27;#FFB800&#x27; : &#x27;#EFE0CE&#x27;;
+    ctx.stroke();
+    // 名次徽章
+    const rankColors = [&#x27;#FFB800&#x27;, &#x27;#A7B4C2&#x27;, &#x27;#D9895B&#x27;];
+    ctx.beginPath();
+    ctx.arc(pad + 44, y + rowH / 2, 24, 0, Math.PI * 2);</pre>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 源程序代码</span>
+    <span>第 60 页 / 共 60 页</span>
+  </header>
+  <pre class="code-body">    ctx.fillStyle = rankColors[idx] || &#x27;#E6D6C5&#x27;;
+    ctx.fill();
+    ctx.fillStyle = idx &lt; 3 ? &#x27;#FFFFFF&#x27; : &#x27;#6E5544&#x27;;
+    ctx.font = &#x27;800 26px sans-serif&#x27;;
+    ctx.textAlign = &#x27;center&#x27;;
+    ctx.textBaseline = &#x27;middle&#x27;;
+    ctx.fillText(String(idx + 1), pad + 44, y + rowH / 2 + 1);
+    // 昵称
+    ctx.textAlign = &#x27;left&#x27;;
+    ctx.fillStyle = &#x27;#4A3425&#x27;;
+    ctx.font = &#x27;700 28px sans-serif&#x27;;
+    const nick = (item.nickname || &#x27;微信好友&#x27;).slice(0, 10);
+    ctx.fillText(nick, pad + 92, y + rowH / 2 + 1);
+    // 分数
+    ctx.textAlign = &#x27;right&#x27;;
+    ctx.fillStyle = &#x27;#DF4B4B&#x27;;
+    ctx.font = &#x27;900 32px sans-serif&#x27;;
+    ctx.fillText(`${item.score} 分`, W - pad - 24, y + rowH / 2 + 1);
+  });
+}
+function fetchAndRender() {
+  if (typeof wx === &#x27;undefined&#x27; || typeof wx.getFriendCloudStorage !== &#x27;function&#x27;) {
+    return;
+  }
+  wx.getFriendCloudStorage({
+    keyList: [CLOUD_SCORE_KEY],
+    success: (res) =&gt; {
+      const raw = (res &amp;&amp; res.data) || [];
+      cachedFriends = raw
+        .map((u) =&gt; ({
+          nickname: u.nickname || &#x27;好友&#x27;,
+          avatarUrl: u.avatarUrl || &#x27;&#x27;,
+          score: parseScore(u.KVDataList)
+        }))
+        .sort((a, b) =&gt; b.score - a.score);
+      renderList(cachedFriends);
+    },
+    fail: () =&gt; {
+      renderList(cachedFriends);
+    }
+  });
+}
+if (typeof wx !== &#x27;undefined&#x27; &amp;&amp; typeof wx.onMessage === &#x27;function&#x27;) {
+  wx.onMessage((msg) =&gt; {
+    if (!msg || !msg.type) return;
+    if (msg.type === &#x27;SHOW_RANK&#x27;) {
+      fetchAndRender();
+    }
+  });
+}</pre>
+</section>
+</body>
+</html>

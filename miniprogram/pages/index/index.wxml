@@ -1,0 +1,284 @@
+<view class="page-wrap {{scene === 'HOME' ? 'home-bg' : ''}}" style="{{scene === 'PLAY' ? ('background: linear-gradient(180deg, ' + tierBgTint + ' 0%, #FFEAD2 100%);') : ''}}">
+
+  <!-- ==================== 首页模式 ==================== -->
+  <block wx:if="{{scene === 'HOME'}}">
+    <view class="top-bar home-top-bar">
+      <view class="soft-pill" hover-class="soft-pill-hover" bindtap="onOpenHelp">规则</view>
+      <view class="soft-pill top-best-pill">
+        <text class="status-star">★</text>
+        <text class="top-best-text">最高 {{bestScore}} 分</text>
+      </view>
+      <view class="soft-pill-group">
+        <view class="pill-seg {{soundEnabled ? 'seg-on' : ''}}" bindtap="onToggleSound">{{soundEnabled ? '音' : '静'}}</view>
+        <view class="pill-divider"></view>
+        <view class="pill-seg {{vibrateEnabled ? 'seg-on' : ''}}" bindtap="onToggleVibrate">{{vibrateEnabled ? '震' : '无'}}</view>
+      </view>
+    </view>
+
+    <view class="hero-title-wrap">
+      <text class="hero-title">停准这一秒</text>
+      <text class="hero-sub">手速与节奏大挑战 · 停准拿 100 分！</text>
+    </view>
+
+    <view class="clock-stage home-stage">
+      <canvas wx:if="{{!modal}}" type="2d" id="clockCanvas" class="clock-canvas home-clock-canvas"></canvas>
+    </view>
+
+    <!-- 闹钟下方单行轻量玩法提示胶囊 -->
+    <view class="home-status-wrap">
+      <view class="home-status-pill">
+        <text class="status-text">误差±0.50秒内过关 · 越准分越高（最高100分）</text>
+      </view>
+    </view>
+
+    <!-- 一主两辅 · 降噪居中操作区 -->
+    <view class="home-actions">
+      <view class="home-primary-btn" hover-class="home-btn-hover" bindtap="onStartRun">开始挑战</view>
+      <view class="home-sub-row">
+        <view class="home-white-btn" hover-class="home-btn-hover" bindtap="onOpenRecords">排行榜</view>
+        <button class="home-white-btn" hover-class="home-btn-hover" open-type="share">分享给好友</button>
+      </view>
+    </view>
+
+    <!-- 底部：《健康游戏忠告》+ 官方标准 8+ CADPA 适龄提示图标 -->
+    <view class="compliance-footer">
+      <view class="health-advice">
+        <text class="health-title">《健康游戏忠告》</text>
+        <text class="health-line">抵制不良游戏，拒绝盗版游戏。注意自我保护，谨防受骗上当。</text>
+        <text class="health-line">适度游戏益脑，沉迷游戏伤身。合理安排时间，享受健康生活。</text>
+      </view>
+      <image class="cadpa-img" hover-class="cadpa-badge-hover" src="/images/cadpa8.png" mode="aspectFit" bindtap="onOpenAgeRating"></image>
+    </view>
+
+    <ad wx:if="{{showBannerAd}}" unit-id="{{bannerAdUnitId}}" class="banner-ad"></ad>
+  </block>
+
+  <!-- ==================== 连续训练模式 ==================== -->
+  <block wx:else>
+    <!-- 顶部 HUD -->
+    <view class="play-hud">
+      <view class="back-chip" bindtap="onBackHome">主页</view>
+      <view class="round-center">
+        <text class="round-title">第 {{roundNum}} 轮</text>
+        <text class="round-sub" style="color: {{tierShellDark}};">{{tierName}} · 最高 {{bestScore}} 分</text>
+      </view>
+      <view class="score-pill">
+        <text class="star-icon">★</text>
+        <text class="score-val">{{totalScore}} 分</text>
+      </view>
+    </view>
+
+    <!-- 方案 A：高对比度实心撞色目标时刻大看板 -->
+    <view class="target-hero" style="background: linear-gradient(135deg, {{tierShellDark}} 0%, {{tierShellColor}} 100%); box-shadow: 0 8rpx 0 {{tierShellDark}};">
+      <view class="target-left">
+        <view class="target-badge">
+          {{isReverse ? ('目标时刻 · 从 ' + startText + ' 倒数') : '本轮目标时刻'}}
+        </view>
+        <view class="score-pills">
+          <text class="sp sp-gold">0.00=+100</text>
+          <text class="sp sp-mid">≤0.10=+50</text>
+          <text class="sp sp-low">≤0.50=+10</text>
+        </view>
+      </view>
+      <text class="target-big-num">{{targetText}}</text>
+    </view>
+
+    <!-- 方案 A：明黄斜纹进阶干扰提示横幅 -->
+    <view wx:if="{{gimmicks.length === 0}}" class="warmup-bar">
+      <text class="warmup-text">{{roundTip}}</text>
+    </view>
+    <view wx:else class="hazard-banner {{playPhase === 'READY' ? 'pulse-anim' : ''}}">
+      <block wx:if="{{gimmicks.length === 1}}">
+        <view class="single-gimmick-row">
+          <view class="solid-gimmick-badge" style="background: {{gimmicks[0].solidBg}}; box-shadow: 0 6rpx 0 {{gimmicks[0].solidDark}};">
+            <text class="g-icon-circle">{{gimmicks[0].icon}}</text>
+            <text class="g-label">{{gimmicks[0].label}}</text>
+          </view>
+          <text class="single-gimmick-tip">{{roundTip}}</text>
+        </view>
+      </block>
+      <block wx:else>
+        <text class="hazard-title">⚡ 进阶干扰叠加 · 共 {{gimmicks.length}} 项（数字全程清晰可见）</text>
+        <view class="multi-gimmick-row">
+          <view
+            wx:for="{{gimmicks}}"
+            wx:key="type"
+            class="multi-gimmick-chip"
+            style="background: {{item.solidBg}}; box-shadow: 0 6rpx 0 {{item.solidDark}};"
+          >
+            <text class="g-icon-sm">{{item.icon}}</text>
+            <text class="g-label-sm">{{gimmicks.length >= 3 ? item.shortLabel : item.label}}</text>
+          </view>
+        </view>
+      </block>
+    </view>
+
+    <!-- 中央卡通大闹钟 -->
+    <view class="clock-stage play-stage">
+      <canvas wx:if="{{!modal}}" type="2d" id="clockCanvas" class="clock-canvas"></canvas>
+    </view>
+
+    <!-- 新手第 1 轮轻指引气泡 -->
+    <view wx:if="{{showFirstGuide}}" class="first-guide-bubble">
+      <text wx:if="{{playPhase === 'READY'}}">👇 新手指引：看好上方目标数字，点「开始计时」再点「停！」</text>
+      <text wx:elif="{{playPhase === 'TWEAK'}}">✨ 新手指引：可用 ±0.10 / ±0.01 校准到 0.00 得 +100 分！</text>
+    </view>
+
+    <!-- 底部操作区：READY -->
+    <view wx:if="{{playPhase === 'READY'}}" class="controls-wrap">
+      <view class="slow-btn {{slowActive ? 'slow-on' : ''}}" bindtap="onToggleSlow">
+        <text>{{slowActive ? '慢速练习已开启（本轮 0.5x 慢速）' : '使用「慢速练习」0.5x'}}</text>
+        <text class="prop-badge {{slowActive ? 'badge-mint' : (props.slow > 0 ? 'badge-blue' : (refillsUsed >= maxRefillsPerRun ? 'badge-gray' : 'badge-orange'))}}">
+          {{slowActive ? '生效中' : (props.slow > 0 ? ('×' + props.slow) : (refillsUsed >= maxRefillsPerRun ? '已用完' : (adReady ? '视频' : '补给')))}}
+        </text>
+      </view>
+      <button class="candy-btn btn-mint start-btn" bindtap="onPressStart">
+        <text class="btn-lg-title">开始计时</text>
+        <text class="btn-lg-sub">每轮仅 1 次机会 · 超过 0.50 秒结束测评</text>
+      </button>
+    </view>
+
+    <!-- 底部操作区：RUNNING（bindtouchstart 零延迟触发！） -->
+    <view wx:elif="{{playPhase === 'RUNNING'}}" class="controls-wrap">
+      <text class="running-hint">盯紧目标 {{targetText}}，按下瞬间即刻锁定！</text>
+      <view class="candy-btn btn-coral stop-btn" bindtouchstart="onPressStop">
+        <text class="stop-title">停 ！</text>
+        <text class="btn-lg-sub">控制在 ±0.50 秒以内即可得分晋级</text>
+      </view>
+    </view>
+
+    <!-- 底部操作区：TWEAK（误差 <= 0.50s，可微调冲 100 分，无重玩按钮） -->
+    <view wx:elif="{{playPhase === 'TWEAK'}}" class="controls-wrap tweak-wrap">
+      <view class="tweak-status {{tweakStars === 3 ? 'tweak-perfect' : ''}}">
+        <text class="tweak-status-text" wx:if="{{tweakStars === 3}}">🎯 完美 0.00秒 · 拿满 +100 分！</text>
+        <text class="tweak-status-text" wx:else>误差 {{tweakDiffText}} · +{{tweakPoints}} 分（可校准至100分）</text>
+        <text class="tweak-stars">{{tweakStars === 3 ? '★★★' : (tweakStars === 2 ? '★★☆' : '★☆☆')}}</text>
+      </view>
+
+      <view class="tweak-row">
+        <view class="tweak-btn bg-sky" data-key="adjust10" data-delta="-10" bindtap="onUseTweak">
+          <text class="tw-val">-0.10</text>
+          <text class="tw-unit">秒</text>
+          <text class="tw-badge {{props.adjust10 <= 0 ? (refillsUsed >= maxRefillsPerRun ? 'badge-gray' : 'badge-orange') : ''}}">{{props.adjust10 > 0 ? ('×' + props.adjust10) : (refillsUsed >= maxRefillsPerRun ? '已用完' : (adReady ? '视频' : '补给'))}}</text>
+        </view>
+        <view class="tweak-btn bg-purple" data-key="adjust1" data-delta="-1" bindtap="onUseTweak">
+          <text class="tw-val">-0.01</text>
+          <text class="tw-unit">秒</text>
+          <text class="tw-badge {{props.adjust1 <= 0 ? (refillsUsed >= maxRefillsPerRun ? 'badge-gray' : 'badge-orange') : ''}}">{{props.adjust1 > 0 ? ('×' + props.adjust1) : (refillsUsed >= maxRefillsPerRun ? '已用完' : (adReady ? '视频' : '补给'))}}</text>
+        </view>
+        <view class="tweak-btn bg-purple" data-key="adjust1" data-delta="1" bindtap="onUseTweak">
+          <text class="tw-val">+0.01</text>
+          <text class="tw-unit">秒</text>
+          <text class="tw-badge {{props.adjust1 <= 0 ? (refillsUsed >= maxRefillsPerRun ? 'badge-gray' : 'badge-orange') : ''}}">{{props.adjust1 > 0 ? ('×' + props.adjust1) : (refillsUsed >= maxRefillsPerRun ? '已用完' : (adReady ? '视频' : '补给'))}}</text>
+        </view>
+        <view class="tweak-btn bg-sky" data-key="adjust10" data-delta="10" bindtap="onUseTweak">
+          <text class="tw-val">+0.10</text>
+          <text class="tw-unit">秒</text>
+          <text class="tw-badge {{props.adjust10 <= 0 ? (refillsUsed >= maxRefillsPerRun ? 'badge-gray' : 'badge-orange') : ''}}">{{props.adjust10 > 0 ? ('×' + props.adjust10) : (refillsUsed >= maxRefillsPerRun ? '已用完' : (adReady ? '视频' : '补给'))}}</text>
+        </view>
+      </view>
+
+      <button class="candy-btn {{tweakStars === 3 ? 'btn-sun' : 'btn-mint'}} confirm-btn" bindtap="onConfirmScore">
+        <text class="confirm-text">{{tweakStars === 3 ? ('拿下 +100 分 · 进入第 ' + (roundNum + 1) + ' 轮！') : ('确认 +' + tweakPoints + ' 分 · 进入第 ' + (roundNum + 1) + ' 轮')}}</text>
+      </button>
+    </view>
+
+    <!-- 底部操作区：TRANSITION -->
+    <view wx:elif="{{playPhase === 'TRANSITION'}}" class="controls-wrap">
+      <view class="transition-card">
+        <text class="transition-text">🎉 得分 +{{lastRoundGain}}！正在进入第 {{roundNum + 1}} 轮…</text>
+      </view>
+    </view>
+  </block>
+
+  <!-- ==================== 弹窗：CADPA 8+ 适龄提示 ==================== -->
+  <view wx:if="{{modal === 'AGE_RATING'}}" class="modal-mask" bindtap="onCloseModal">
+    <view class="age-modal-card" catchtap="onStopProp">
+      <view class="age-modal-head">
+        <image class="cadpa-img cadpa-img-lg" src="/images/cadpa8.png" mode="aspectFit"></image>
+        <view class="age-head-meta">
+          <text class="age-head-title">适龄提示</text>
+          <text class="age-head-sub">停准这一秒 · CADPA 8+</text>
+        </view>
+      </view>
+      <view class="age-modal-body">
+        <text class="age-para">（1）本游戏是一款休闲类游戏，适用于年满8周岁及以上的用户，建议未成年人在家长监护下使用游戏产品。</text>
+        <text class="age-para">（2）本游戏基于轻松可爱的卡通闹钟的背景，画面风格非写实，没有基于历史和真实事件改编的内容，主要玩法为单人模式，没有基于语音和文字的陌生人社交系统。</text>
+        <text class="age-para">（3）本游戏中有用户实名认证系统，认证为未成年人的用户将接受以下管理：游戏中无付费内容；未成年人用户仅可在周五、周六、周日和法定节假日每日20时至21时使用。</text>
+        <text class="age-para">（4）本游戏以趣味精准计时挑战为主题，游戏有助于用户锻炼反应速度、手眼协调能力与时间节奏感，提升专注力并调动积极情绪，缓解日常压力。</text>
+      </view>
+      <view class="candy-btn btn-coral age-ok-btn" bindtap="onCloseModal">我知道了</view>
+    </view>
+  </view>
+
+  <!-- ==================== 弹窗：详细说明 ==================== -->
+  <view wx:if="{{modal === 'HELP'}}" class="modal-mask">
+    <view class="modal-card border-sun">
+      <text class="modal-title coral">《停准这一秒》训练说明</text>
+      <view class="help-list">
+        <text class="help-item">1. 无轮数上限！盯紧目标时刻点击「开始计时」再点「停！」，每轮不可重来。</text>
+        <text class="help-item">2. 专注力计分：0.00秒 = 3星(+100分)，≤0.10秒 = 2星(+50分)，≤0.50秒 = 1星(+10分)。</text>
+        <text class="help-item">3. 停表瞬间误差超过 0.50秒 即结束本局；每局仅限 1 次继续机会、1 次补给大礼包，重新开局自动重置道具。</text>
+        <text class="help-item">4. 误差在 0.50秒 以内时，可用 ±0.10秒 与 ±0.01秒 校准工具调至 0.00 拿 +100分！</text>
+        <text class="help-item">5. 数字全程零遮挡，轮数越高越有挑战：倒计时反走、突然变速、忽快忽慢、动态摇摆叠加来袭！</text>
+      </view>
+      <button class="candy-btn btn-mint modal-btn" bindtap="onCloseModal">明白啦，开始训练！</button>
+    </view>
+  </view>
+
+  <!-- ==================== 弹窗：道具补给站 ==================== -->
+  <view wx:if="{{modal === 'AD_PROMPT'}}" class="modal-mask">
+    <view class="modal-card border-peach">
+      <text class="modal-title peach">校准道具补给站（每局限 1 次）</text>
+      <text class="modal-sub">{{adReady ? '当前道具用完啦！每局可看 1 次视频领取补给大礼包：' : '当前道具用完啦！每局可免费领取 1 次补给大礼包：'}}</text>
+      <view class="pack-box">
+        <text class="pack-text">±0.10秒 ×3   ±0.01秒 ×5   慢速 ×2</text>
+      </view>
+      <button class="candy-btn btn-coral modal-btn" bindtap="onClaimPropPack">
+        {{adReady ? '看视频免费领取' : '免费领取补给大礼包'}}
+      </button>
+      <button class="candy-btn btn-white modal-sub-btn" bindtap="onCloseModal">暂不需要</button>
+    </view>
+  </view>
+
+  <!-- ==================== 弹窗：超 0.50 秒继续测评 ==================== -->
+  <view wx:if="{{modal === 'REVIVE'}}" class="modal-mask">
+    <view class="modal-card border-coral">
+      <text class="modal-title coral">哎呀！误差超过 0.50 秒啦</text>
+      <view class="stat-box danger-box">
+        <text class="stat-line">目标 {{failInfo.targetText}}   你的停表 {{failInfo.stoppedText}}</text>
+        <text class="stat-danger">本轮误差 {{failInfo.diffText}}（已累计 {{totalScore}} 分）</text>
+      </view>
+      <text class="modal-sub">每次连续测评有 1 次继续机会，保留当前总分重测本轮！</text>
+      <button class="candy-btn btn-mint modal-btn" bindtap="onConfirmRevive">
+        {{adReady ? '看视频继续 · 保留总分' : '免费继续 · 保留总分重测本轮'}}
+      </button>
+      <button class="candy-btn btn-white modal-sub-btn" bindtap="onDeclineRevive">结束测评 · 查看总分</button>
+    </view>
+  </view>
+
+  <!-- ==================== 弹窗：总分结算 ==================== -->
+  <view wx:if="{{modal === 'GAME_OVER'}}" class="modal-mask">
+    <view class="modal-card {{gameOverInfo.isNewBest && gameOverInfo.totalScore > 0 ? 'border-sun' : 'border-coral'}}">
+      <text class="modal-sub">本次精准停表测评总分</text>
+      <view class="final-score-row">
+        <text class="final-score-num">{{gameOverInfo.totalScore}}</text>
+        <text class="final-score-unit">分</text>
+      </view>
+      <view wx:if="{{gameOverInfo.isNewBest && gameOverInfo.totalScore > 0}}" class="new-best-tag">
+        🎉 突破个人历史新纪录！
+      </view>
+      <view class="stat-box warm-box">
+        <text class="stat-line">成功完成 {{gameOverInfo.roundsCleared}} 轮 · 完美 0.00 共 {{gameOverInfo.perfectsInRun}} 次</text>
+        <text class="stat-sub">历史最高：{{gameOverInfo.bestScore}} 分（最高连续 {{gameOverInfo.bestRound}} 轮）</text>
+        <text class="stat-danger-sm">止步第 {{gameOverInfo.failedRound}} 轮（目标 {{gameOverInfo.targetText}}，停在 {{gameOverInfo.stoppedText}}）</text>
+      </view>
+      <button class="candy-btn btn-coral modal-btn" bindtap="onStartRun">再来一次 · 刷新纪录</button>
+      <view class="sub-cta-row modal-two-row">
+        <view class="candy-btn btn-mint sub-cta" bindtap="onOpenRecords">查看排行榜</view>
+        <button class="candy-btn btn-sun sub-cta" open-type="share">分享给好友</button>
+      </view>
+    </view>
+  </view>
+
+</view>

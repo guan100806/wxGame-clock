@@ -1,0 +1,9 @@
+{
+  "name": "rankService",
+  "version": "1.0.0",
+  "description": "《停准这一秒》云开发统一排行榜服务（好友双向绑定、全服/好友榜、微信内容安全检测）",
+  "main": "index.js",
+  "dependencies": {
+    "wx-server-sdk": "~2.6.3"
+  }
+}

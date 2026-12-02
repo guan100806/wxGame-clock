@@ -1,0 +1,156 @@
+<view class="rec-wrap">
+  <!-- 顶部 3 段切换栏：好友榜 / 全服榜 / 我的记录 -->
+  <view class="seg-tabs">
+    <view class="seg-item {{activeTab === 'friends' ? 'seg-active' : ''}}" data-tab="friends" bindtap="onSwitchTab">好友榜</view>
+    <view class="seg-item {{activeTab === 'global' ? 'seg-active' : ''}}" data-tab="global" bindtap="onSwitchTab">全服榜</view>
+    <view class="seg-item {{activeTab === 'mine' ? 'seg-active' : ''}}" data-tab="mine" bindtap="onSwitchTab">我的记录</view>
+  </view>
+
+  <!-- 个人资料与快捷设置条 -->
+  <view class="profile-bar">
+    <view class="profile-left">
+      <image wx:if="{{myAvatar}}" src="{{myAvatar}}" mode="aspectFill" class="avatar-img"></image>
+      <view wx:else class="avatar-fallback">⏰</view>
+      <view class="profile-info">
+        <text class="profile-name">{{myNickname || '点击设置微信昵称'}}</text>
+        <text class="profile-meta">最高 {{bestScore}} 分 · 连续 {{bestRound}} 轮</text>
+      </view>
+    </view>
+    <view class="edit-profile-btn" bindtap="onOpenProfileModal">设置头像昵称</view>
+  </view>
+
+  <!-- ==================== 好友榜 / 全服榜 ==================== -->
+  <block wx:if="{{activeTab === 'friends' || activeTab === 'global'}}">
+    <view class="rank-panel">
+      <view wx:if="{{loading}}" class="state-box">
+        <text class="state-text">正在加载最新排名…</text>
+      </view>
+
+      <view wx:elif="{{cloudNotice}}" class="state-box">
+        <text class="state-title">云端排行榜待激活</text>
+        <text class="state-text">{{cloudNotice}}</text>
+        <view class="retry-chip" bindtap="onRefreshRank">重新加载</view>
+      </view>
+
+      <block wx:else>
+        <view wx:if="{{activeTab === 'friends' && friendCount === 0}}" class="friend-invite-tip">
+          <text class="tip-txt">把战绩卡片分享给微信好友，好友点开后就会自动出现在你的好友榜里！</text>
+        </view>
+
+        <view wx:if="{{rankList.length === 0}}" class="state-box">
+          <text class="state-text">暂无上榜记录，快去打一局抢占第 1 名！</text>
+        </view>
+
+        <scroll-view wx:else scroll-y class="rank-scroll">
+          <view wx:for="{{rankList}}" wx:key="openid" class="rank-row {{item.isSelf ? 'rank-self' : ''}}">
+            <view class="rank-num-wrap">
+              <text wx:if="{{item.rank === 1}}" class="medal m1">1</text>
+              <text wx:elif="{{item.rank === 2}}" class="medal m2">2</text>
+              <text wx:elif="{{item.rank === 3}}" class="medal m3">3</text>
+              <text wx:else class="medal m-other">{{item.rank}}</text>
+            </view>
+
+            <image wx:if="{{item.avatarUrl}}" src="{{item.avatarUrl}}" mode="aspectFill" class="row-avatar"></image>
+            <view wx:else class="row-avatar-fallback">⏰</view>
+
+            <view class="row-main">
+              <view class="row-name-line">
+                <text class="row-name">{{item.nickname}}</text>
+                <text wx:if="{{item.isSelf}}" class="self-tag">我</text>
+              </view>
+              <text class="row-sub">最高连续 {{item.bestRound}} 轮</text>
+            </view>
+
+            <text class="row-score">{{item.bestScore}} 分</text>
+          </view>
+        </scroll-view>
+      </block>
+    </view>
+
+    <!-- 底部常驻「我的排名」+ 邀请好友 PK 按钮 -->
+    <view class="my-rank-footer">
+      <view class="my-rank-pill">
+        <text class="mr-label">{{activeTab === 'friends' ? '我在好友榜' : '我在全服榜'}}</text>
+        <text class="mr-val">{{myRank > 0 ? ('第 ' + myRank + ' 名') : '暂未上榜'}} · {{bestScore}} 分</text>
+      </view>
+      <button class="candy-btn btn-coral invite-btn" open-type="share">邀请微信好友加入榜单</button>
+    </view>
+  </block>
+
+  <!-- ==================== 我的记录 Tab ==================== -->
+  <block wx:else>
+    <view class="summary-card">
+      <view class="summary-top">
+        <text class="summary-label">个人历史最高总分</text>
+        <text class="summary-score">{{bestScore}} <text class="summary-unit">分</text></text>
+      </view>
+      <view class="summary-grid">
+        <view class="metric">
+          <text class="m-val">{{bestRound}}</text>
+          <text class="m-lbl">最高连续轮数</text>
+        </view>
+        <view class="metric">
+          <text class="m-val">{{totalPerfects}}</text>
+          <text class="m-lbl">完美 0.00 次数</text>
+        </view>
+        <view class="metric">
+          <text class="m-val">{{totalRuns}}</text>
+          <text class="m-lbl">累计挑战次数</text>
+        </view>
+      </view>
+    </view>
+
+    <view class="history-card">
+      <text class="history-title">最近挑战记录</text>
+      <view wx:if="{{history.length === 0}}" class="empty-box">
+        <text class="empty-text">还没有挑战记录，快回首页点「开始挑战」冲刺 100 分吧！</text>
+      </view>
+      <view wx:else class="history-list">
+        <view wx:for="{{history}}" wx:key="id" class="h-row {{item.isBest ? 'h-best' : ''}}">
+          <view class="h-left">
+            <text class="h-time">{{item.time}}</text>
+            <text class="h-detail">通过 {{item.rounds}} 轮 · 完美 {{item.perfects}} 次</text>
+          </view>
+          <view class="h-right">
+            <text wx:if="{{item.isBest}}" class="h-badge">纪录</text>
+            <text class="h-score">{{item.score}} 分</text>
+          </view>
+        </view>
+      </view>
+    </view>
+  </block>
+
+  <ad wx:if="{{showBannerAd}}" unit-id="{{bannerAdUnitId}}" class="rec-banner"></ad>
+
+  <!-- ==================== 官方微信头像与昵称设置弹窗 ==================== -->
+  <view wx:if="{{showProfileModal}}" class="modal-mask">
+    <view class="modal-card">
+      <text class="modal-title">设置排行榜头像与昵称</text>
+      <text class="modal-sub">方便微信好友在排行榜里一眼认出你！</text>
+
+      <button class="avatar-picker-btn" open-type="chooseAvatar" bindchooseavatar="onChooseAvatar">
+        <image wx:if="{{draftAvatar}}" src="{{draftAvatar}}" mode="aspectFill" class="picker-img"></image>
+        <view wx:else class="picker-placeholder">⏰</view>
+        <text class="picker-hint">点此选用微信头像</text>
+      </button>
+
+      <view class="nick-input-wrap">
+        <text class="nick-label">昵称</text>
+        <input
+          type="nickname"
+          class="nick-input"
+          placeholder="点击键盘上方自动填入微信昵称"
+          maxlength="14"
+          value="{{draftNickname}}"
+          bindinput="onNicknameInput"
+          bindblur="onNicknameBlur"
+        />
+      </view>
+
+      <button class="candy-btn btn-mint modal-save-btn" loading="{{savingProfile}}" bindtap="onSaveProfile">
+        保存并更新榜单
+      </button>
+      <view class="modal-cancel-link" bindtap="onCloseProfileModal">暂不修改</view>
+    </view>
+  </view>
+</view>

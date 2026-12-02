@@ -1,0 +1,15 @@
+{
+  "pages": [
+    "pages/index/index",
+    "pages/records/records"
+  ],
+  "window": {
+    "backgroundTextStyle": "dark",
+    "navigationBarBackgroundColor": "#FFF9EF",
+    "navigationBarTitleText": "停准这一秒",
+    "navigationBarTextStyle": "black",
+    "backgroundColor": "#FFF9EF"
+  },
+  "style": "v2",
+  "sitemapLocation": "sitemap.json"
+}

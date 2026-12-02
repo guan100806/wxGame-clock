@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<title>停准那一秒小游戏 V1.0 - 软件操作说明书</title>
+<style>
+  @page {
+    size: A4 portrait;
+    margin: 0;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 0;
+    background: #ffffff;
+    color: #222222;
+    font-family: -apple-system, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  }
+  .page {
+    width: 210mm;
+    height: 297mm;
+    padding: 15mm 18mm 14mm 18mm;
+    page-break-after: always;
+    break-after: page;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .page:last-child {
+    page-break-after: auto;
+    break-after: auto;
+  }
+  .page-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 9.5pt;
+    color: #555555;
+    border-bottom: 0.75pt solid #999999;
+    padding-bottom: 5px;
+    margin-bottom: 12px;
+    flex: 0 0 auto;
+  }
+  .cover-body {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+  }
+  .cover-badge {
+    padding: 6px 18px;
+    border-radius: 20px;
+    background: #FFF3E0;
+    color: #C85A17;
+    font-size: 11pt;
+    font-weight: 700;
+    margin-bottom: 24px;
+  }
+  .cover-title {
+    font-size: 32pt;
+    font-weight: 800;
+    color: #3B281E;
+    margin: 0 0 12px 0;
+  }
+  .cover-sub {
+    font-size: 16pt;
+    color: #7A5B47;
+    margin-bottom: 48px;
+  }
+  .cover-meta {
+    width: 128mm;
+    text-align: left;
+    border: 1pt solid #E5D5C3;
+    border-radius: 10px;
+    padding: 16px 24px;
+    background: #FFFBF6;
+    font-size: 11.5pt;
+    line-height: 2.0;
+  }
+  .cover-meta p { margin: 0; }
+  .manual-body {
+    flex: 1 1 auto;
+    font-size: 10.5pt;
+    line-height: 1.65;
+  }
+  h1 {
+    font-size: 15pt;
+    color: #3B281E;
+    border-left: 4px solid #FF6B6B;
+    padding-left: 10px;
+    margin: 0 0 10px 0;
+  }
+  h2 {
+    font-size: 11.8pt;
+    color: #4A3425;
+    margin: 10px 0 5px 0;
+  }
+  p {
+    margin: 0 0 8px 0;
+    text-align: justify;
+  }
+  ul, ol {
+    margin: 4px 0 8px 0;
+    padding-left: 20px;
+  }
+  li {
+    margin-bottom: 4px;
+  }
+  .info-table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 6px 0 12px 0;
+    font-size: 10pt;
+  }
+  .info-table th, .info-table td {
+    border: 0.75pt solid #CCCCCC;
+    padding: 6px 10px;
+    text-align: left;
+  }
+  .info-table th {
+    background: #F9F3EC;
+    color: #4A3425;
+    width: 18%;
+  }
+  .shot {
+    margin: 12px auto 0 auto;
+    text-align: center;
+  }
+  .shot img {
+    max-height: 128mm;
+    max-width: 100%;
+    border: 1pt solid #E0D5C8;
+    border-radius: 10px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+  }
+  .shot figcaption {
+    margin-top: 6px;
+    font-size: 9.5pt;
+    color: #666666;
+  }
+</style>
+</head>
+<body>
+
+<section class="page cover-page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 操作说明书</span>
+    <span>第 1 页 / 共 10 页</span>
+  </header>
+  <div class="cover-body">
+    <div class="cover-badge">计算机软件著作权登记鉴别材料</div>
+    <h1 class="cover-title">停准那一秒小游戏</h1>
+    <div class="cover-sub">软件操作说明书（V1.0）</div>
+    <div class="cover-meta">
+      <p><strong>软件名称：</strong>停准那一秒小游戏</p>
+      <p><strong>软件简称：</strong>停准那一秒</p>
+      <p><strong>软件版本：</strong>V1.0</p>
+      <p><strong>运行环境：</strong>微信小游戏平台（iOS / Android）</p>
+      <p><strong>开发方式：</strong>个人独立开发</p>
+    </div>
+  </div>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 操作说明书</span>
+    <span>第 2 页 / 共 10 页</span>
+  </header>
+  <main class="manual-body">
+    <h1>1. 软件概述与运行环境</h1>
+    
+  <h2>1.1 软件基本信息</h2>
+  <table class="info-table">
+    <tr><th>软件全称</th><td>停准那一秒小游戏</td><th>版本号</th><td>V1.0</td></tr>
+    <tr><th>软件类别</th><td>休闲益智类微信小游戏</td><th>开发方式</th><td>个人独立开发</td></tr>
+    <tr><th>运行平台</th><td>微信小游戏（iOS / Android / 微信开发者工具）</td><th>开发语言</th><td>JavaScript (ES6) / HTML5 Canvas 2D</td></tr>
+  </table>
+  <h2>1.2 软件功能简介</h2>
+  <p>《停准那一秒》是一款面向亲子互动及全年龄段用户的轻休闲时间感知挑战类微信小游戏。软件以萌趣双铃卡通闹钟为核心视觉载体，采用精确到秒后两位小数（0.01 秒 / 10 毫秒级）的整数百分秒计时内核，通过“随机目标时刻 + 无尽递增轮次 + 多重趣味整蛊机关 + 精准微调道具 + 微信好友排行榜”的闭环设计，锻炼玩家的时间节奏感与反应力。</p>
+  <h2>1.3 核心技术特点</h2>
+  <ul>
+    <li><strong>纯原生轻量渲染</strong>：全部闹钟表盘、卡通表情、怪招矢量图标、云雾遮罩与粒子烟花均基于原生 Canvas 2D 程序化绘制，零重型第三方引擎依赖，启动迅速。</li>
+    <li><strong>零浮点误差计时引擎</strong>：内部统一采用整数百分秒（cs）进行判定与道具微调计算，杜绝浮点数精度偏移问题。</li>
+    <li><strong>程序化 WebAudio 音效合成</strong>：内置轻量音频合成器，实时生成滴答节拍声、响铃声、微调音效与庆祝旋律，并支持一键开关静音与触觉短震动反馈。</li>
+    <li><strong>开放数据域好友排行</strong>：集成微信小游戏开放数据域（openDataContext），无需独立后端服务器即可实现微信好友最高分实时对比。</li>
+  </ul>
+  <h2>1.4 运行环境要求</h2>
+  <ul>
+    <li>客户端环境：微信客户端 8.0 及以上版本，支持 iOS 13+ 与 Android 8.0+ 智能手机。</li>
+    <li>屏幕适配：自动适配全面屏、刘海屏及微信右上角胶囊安全区域，支持高分屏（DPR 2x/3x）高清绘制。</li>
+  </ul>
+  </main>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 操作说明书</span>
+    <span>第 3 页 / 共 10 页</span>
+  </header>
+  <main class="manual-body">
+    <h1>2. 软件整体架构与主界面说明</h1>
+    
+  <h2>2.1 功能模块划分</h2>
+  <p>软件由七大核心功能模块协同构成：平台适配层（platform.js）、全局配置模块（config.js）、无尽怪招生成模块（rounds.js）、卡通闹钟渲染模块（clockRenderer.js）、粒子与音效模块（particles.js / audio.js）、本地存档与云端排行模块（storage.js / openDataContext）以及主状态机控制模块（game.js）。</p>
+  <h2>2.2 启动与主界面介绍</h2>
+  <p>玩家打开《停准那一秒》微信小游戏后，系统自动初始化画布、加载本地最高分与道具库存，并进入游戏主界面。主界面包含以下交互元素：</p>
+  <ul>
+    <li><strong>顶部左上角</strong>：显示玩家个人历史最高分徽章（如“最高 0 分”）。</li>
+    <li><strong>顶部右上角</strong>：提供“音”（音效开关）与“震”（震动反馈开关）两个快捷按钮，自动避让微信右上角胶囊按钮。</li>
+    <li><strong>界面中央</strong>：展示动态呼吸与定时响铃的萌趣双铃大闹钟动画。</li>
+    <li><strong>底部操作区</strong>：包含“开始无尽挑战”主按钮、“好友排行榜”入口与“玩法规则”入口。</li>
+  </ul>
+  
+  <figure class="shot">
+    <img src="screenshots/01_home.png" alt="图 2-1 《停准那一秒》主界面运行效果" />
+    <figcaption>图 2-1 《停准那一秒》主界面运行效果</figcaption>
+  </figure>
+  </main>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 操作说明书</span>
+    <span>第 4 页 / 共 10 页</span>
+  </header>
+  <main class="manual-body">
+    <h1>3. 玩法规则说明界面</h1>
+    
+  <h2>3.1 规则查阅操作</h2>
+  <p>在主界面点击“玩法规则”按钮后，界面中央弹出模态说明窗口，向初次游玩的小朋友及家长清晰展示五项核心规则：</p>
+  <ol>
+    <li>无总关卡上限，系统每轮随机生成目标时刻，点击“开始计时”后再点击“停！”，每轮仅有一次停表机会，不可重玩本轮。</li>
+    <li>星级计分规则：误差为 0.00 秒得 3 星（+100 分），误差 ≤ 0.10 秒得 2 星（+50 分），误差 ≤ 0.50 秒得 1 星（+10 分），充分拉开好友分数差距。</li>
+    <li>淘汰与复活规则：停表瞬间误差超过 0.50 秒即本轮失败淘汰；每局默认提供 1 次复活机会，可保留当前总分继续冲分。</li>
+    <li>微调冲分规则：当停表误差在 0.50 秒以内时，进入微调窗口，可消耗 ±0.10 秒与 ±0.01 秒道具调整至 0.00 秒以获得 +100 分满分。</li>
+    <li>零遮挡进阶规则：数字全程清晰可见、绝不遮挡；随轮数提升，闹钟将陆续解锁倒计时反走、突然加速/减速、忽快忽慢及蹦迪摇摆等高挑战机关并支持多重叠加。</li>
+  </ol>
+  <p>阅读完毕后，点击下方绿色“明白啦，冲高分！”按钮即可关闭弹窗返回主界面。</p>
+  
+  <figure class="shot">
+    <img src="screenshots/02_help.png" alt="图 3-1 玩法规则说明弹窗界面" />
+    <figcaption>图 3-1 玩法规则说明弹窗界面</figcaption>
+  </figure>
+  </main>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 操作说明书</span>
+    <span>第 5 页 / 共 10 页</span>
+  </header>
+  <main class="manual-body">
+    <h1>4. 核心无尽挑战与热身流程</h1>
+    
+  <h2>4.1 进入无尽挑战（准备阶段）</h2>
+  <p>点击主界面“开始无尽挑战”进入第 1 轮游戏。界面顶部左侧为“主页”返回按钮，中央显示当前轮数、阶段主题名与个人历史最高分，右侧以金色徽章实时展示本局累计总分。</p>
+  <p>目标时刻卡片清晰展示本轮随机生成的两位小数目标时刻（例如 03.50）与三档得分标准。在点击“开始计时”前，玩家可选择激活“蜗牛慢放 0.5x”道具，开启后表盘周围出现蓝色虚线慢放光环，本轮计时速度降为原来的一半。</p>
+  
+  <figure class="shot">
+    <img src="screenshots/03_round1_ready.png" alt="图 4-1 第 1 轮准备与蜗牛慢放入口界面" />
+    <figcaption>图 4-1 第 1 轮准备与蜗牛慢放入口界面</figcaption>
+  </figure>
+  </main>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 操作说明书</span>
+    <span>第 6 页 / 共 10 页</span>
+  </header>
+  <main class="manual-body">
+    <h1>5. 实时计时与精准微调窗口</h1>
+    
+  <h2>5.1 零延迟实时计时</h2>
+  <p>点击“开始计时”后，闹钟屏幕数字以 0.01 秒精度实时递增，同时表盘外圈进度弧同步推进，并伴随每 0.5 秒一次的清脆机械滴答节拍声，辅助玩家建立内心节拍感。此时底部切换为超大红色“停！”按钮，该按钮在手指触碰屏幕瞬间（touchstart）即刻锁定时间，最大程度降低操作延迟。</p>
+  <h2>5.2 停表微调与得分确认</h2>
+  <p>当停表时间与目标时刻误差在 ±0.50 秒以内时，游戏自动进入“微调确认窗口”。状态栏实时计算并展示当前误差与预计得分（1~3 星），下方横向排列四个微调道具按钮：“-0.10 秒”、“-0.01 秒”、“+0.01 秒”、“+0.10 秒”，右上角显示当前剩余库存数量。</p>
+  <p>玩家可根据需要点击对应道具将时间逐步调整至 0.00 完美一致（软件内置防反向误操作保护，防止误点将误差调出 0.50 秒范围），随后点击底部“确认得分 · 进入下一轮”按钮，累计本轮得分并触发彩带庆祝动画，自动进入下一轮挑战。</p>
+  
+  <figure class="shot">
+    <img src="screenshots/04_tweak.png" alt="图 5-1 停表后微调道具与得分确认界面" />
+    <figcaption>图 5-1 停表后微调道具与得分确认界面</figcaption>
+  </figure>
+  </main>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 操作说明书</span>
+    <span>第 7 页 / 共 10 页</span>
+  </header>
+  <main class="manual-body">
+    <h1>6. 越往后越怪：全程零遮挡挑战机关</h1>
+    
+  <h2>6.1 公平零遮挡的阶梯式怪招曲线</h2>
+  <p>为兼顾竞技公平性与持续新鲜感，软件所有机关均坚持“数字全程清晰不遮挡”原则，并在实心撞色目标时刻卡下方以高对比明黄斜纹警示横幅和实心矢量图标徽章醒目预警：</p>
+  <ul>
+    <li><strong>倒计时反走（reverse）</strong>：表盘从高于目标时刻的起点（如 10.00）倒数递减至目标时刻，数字全程可见，考验玩家反向数字心算与反应能力。</li>
+    <li><strong>突然加速 / 突然减速 / 忽快忽慢（fast / slow / coaster）</strong>：计时途中动态切换倍率（最高约 1.8x 加速、最低约 0.5x 减速），闹钟外壳与卡通表情同步变为脸红冲刺或蓝色瞌睡状态提示玩家。</li>
+    <li><strong>蹦迪摇摆（wobble）</strong>：闹钟伴随调皮眨眼表情左右摇摆倾斜，形成视觉动态考验。</li>
+  </ul>
+  <h2>6.2 高轮次多重机关叠加</h2>
+  <p>自第 11 轮起，系统按“倒计时方向 + 过山车变速 + 蹦迪摇摆”三大正交维度叠加 2 至 3 项怪招，既保证数字完全可读，又大幅提升高分冲刺的紧张刺激感。</p>
+  
+  <figure class="shot">
+    <img src="screenshots/05_chaos_round12.png" alt="图 6-1 第 12 轮方案 A 实心撞色目标卡与明黄斜纹多重怪招预警界面" />
+    <figcaption>图 6-1 第 12 轮方案 A 实心撞色目标卡与明黄斜纹多重怪招预警界面</figcaption>
+  </figure>
+  </main>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 操作说明书</span>
+    <span>第 8 页 / 共 10 页</span>
+  </header>
+  <main class="manual-body">
+    <h1>7. 道具补给、淘汰复活与总分结算</h1>
+    
+  <h2>7.1 道具补给站</h2>
+  <p>玩家的 ±0.10 秒、±0.01 秒及蜗牛慢放道具均跨局持久保存。当某项道具库存降为 0 时，按钮右上角切换为“补给”角标，点击后弹出“道具补给站”窗口，可一键领取包含 ±0.10 秒 ×3、±0.01 秒 ×5、蜗牛慢放 ×2 的整套补给大礼包。</p>
+  <h2>7.2 超 0.50 秒淘汰与复活机制</h2>
+  <p>若玩家停表瞬间与目标时刻误差超过 0.50 秒，闹钟切换为晕头表情并提示淘汰。若本局尚未使用过复活，系统弹出复活确认窗口，展示本轮目标、停表值与已攒总分；玩家可选择每局限 1 次的复活机会保留总分重打本轮，或直接选择结束本局查看总分。</p>
+  
+  <figure class="shot">
+    <img src="screenshots/06_revive.png" alt="图 7-1 超 0.50 秒淘汰与每局限 1 次复活提示弹窗" />
+    <figcaption>图 7-1 超 0.50 秒淘汰与每局限 1 次复活提示弹窗</figcaption>
+  </figure>
+  </main>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 操作说明书</span>
+    <span>第 9 页 / 共 10 页</span>
+  </header>
+  <main class="manual-body">
+    <h1>8. 总分结算、微信分享与好友排行榜</h1>
+    
+  <h2>8.1 本局总分结算页</h2>
+  <p>当玩家放弃复活或再次超差淘汰后，进入总分结算弹窗。界面醒目展示本局最终总分、成功闯过轮数、本局 0.00 完美次数、个人历史最高分与止步轮次详情；若刷新历史纪录则自动触发金色徽章与烟花粒子特效，并将最新最高分同步上传至微信托管云存储。</p>
+  <p>结算页底部提供“再来一局 · 刷新纪录”、“好友排行榜”以及“炫耀给好友”三个快捷按钮，方便一键转发战绩至微信聊天与亲友比拼。</p>
+  
+  <figure class="shot">
+    <img src="screenshots/07_gameover.png" alt="图 8-1 无尽挑战总分结算与破纪录展示弹窗" />
+    <figcaption>图 8-1 无尽挑战总分结算与破纪录展示弹窗</figcaption>
+  </figure>
+  </main>
+</section>
+<section class="page">
+  <header class="page-header">
+    <span>停准那一秒小游戏 V1.0 操作说明书</span>
+    <span>第 10 页 / 共 10 页</span>
+  </header>
+  <main class="manual-body">
+    <h1>9. 好友排行榜与数据存储说明</h1>
+    
+  <h2>9.1 微信好友最高分排行榜</h2>
+  <p>点击主界面或结算页的“好友排行榜”进入榜单页面。在微信小游戏环境中，主域通过 openDataContext 向开放数据域发送 SHOW_RANK 消息，开放数据域调用 wx.getFriendCloudStorage 拉取同玩好友的 diandian_best_score 字段，按分数降序渲染前 6 名好友及金银铜牌徽章。</p>
+  <h2>9.2 本地存档与异常保护</h2>
+  <ul>
+    <li><strong>持久化存档</strong>：通过 wx.setStorageSync / localStorage 保存历史最高分、最高轮数、道具库存与音效/震动开关状态，重新打开软件自动恢复。</li>
+    <li><strong>防卡死保护</strong>：单轮计时超过 20.00 秒未操作时自动停表结算，防止长时间空转耗电；音频与震动接口均包裹异常容错，确保各类机型稳定流畅运行。</li>
+  </ul>
+  
+  <figure class="shot">
+    <img src="screenshots/08_rank.png" alt="图 9-1 好友最高分排行榜与邀请好友比拼界面" />
+    <figcaption>图 9-1 好友最高分排行榜与邀请好友比拼界面</figcaption>
+  </figure>
+  </main>
+</section>
+</body>
+</html>
