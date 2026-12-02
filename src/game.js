@@ -1,6 +1,6 @@
 /**
  * 《停准这一秒》无尽积分挑战版 核心主控与场景状态机
- * 场景：HOME（首页）、RANK（微信好友排行榜）、PLAY（无尽轮次挑战与微调）
+ * 场景：HOME（首页）、RANK（个人历史战绩）、PLAY（无尽轮次挑战与微调）
  * 弹窗：HELP（玩法说明）、AD_PROMPT（道具补给）、REVIVE（超 0.50 秒淘汰时每局限 1 次看视频复活）、GAME_OVER（总分结算与炫耀）
  */
 
@@ -11,14 +11,13 @@ import { ParticleSystem } from './particles.js';
 import { generateShareCardImage } from './shareCard.js';
 import { UIRegistry, drawCandyButton, drawCard, drawGimmickIcon, drawStar, drawStarsRow, drawWrappedText, roundRect } from './ui.js';
 
-// 浏览器本地预览用的趣味模拟好友榜（微信真机中自动展示开放数据域真实好友榜）
-const MOCK_FRIENDS = [
-  { nickname: '闪电哥哥', score: 860 },
-  { nickname: '爱笑的妈妈', score: 620 },
-  { nickname: '恐龙爸爸', score: 450 },
-  { nickname: '团子小朋友', score: 280 },
-  { nickname: '慢吞吞蜗牛', score: 130 }
-];
+function formatRecordTime(ts) {
+  if (!ts) return '历史最佳纪录';
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return '历史记录';
+  const pad2 = (n) => String(n).padStart(2, '0');
+  return `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
 
 export class TimeTapGame {
   constructor(platform, storage, audio, ads) {
@@ -60,9 +59,8 @@ export class TimeTapGame {
     this.failInfo = null;
     this.gameOverInfo = null;
 
-    // 微信好友排行榜授权与加载状态
-    this.rankAuthState = 'idle'; // 'idle' | 'checking' | 'authorized' | 'denied' | 'privacy_rejected'
-    this._rankLoadSeq = 0;
+    // 个人历史战绩排序方式：'best'（按高分排名） | 'recent'（按最新时间）
+    this.recordsSortBy = 'best';
 
     this._bindEvents();
   }
@@ -89,10 +87,6 @@ export class TimeTapGame {
   start() {
     this.lastFrameMs = this.platform.now();
     this._syncBannerVisibility();
-    // 启动时静默补传已有最高分，确保微信托管数据与本地一致
-    if (this.storage.data.bestScore > 0) {
-      this.platform.submitCloudScore(this.storage.data.bestScore);
-    }
     const tick = (nowMs) => {
       const dt = Math.min(0.05, Math.max(0.001, (nowMs - this.lastFrameMs) / 1000));
       this.lastFrameMs = nowMs;
@@ -159,65 +153,12 @@ export class TimeTapGame {
     this.resetToHome();
   }
 
-  _getRankBoxRect(W, H) {
-    const top = this.platform.safeTop;
-    const bottom = H - this.platform.safeBottom;
-    const boxTop = top + 54;
-    const inviteH = 50;
-    const bannerReserve = this.ads.isRealBannerEnabled() ? 66 : 16;
-    const boxH = Math.max(300, bottom - bannerReserve - inviteH - 22 - boxTop);
-    return { x: 18, y: boxTop, w: W - 36, h: boxH };
-  }
-
   goRank() {
     this.audio.playClick();
     this.scene = 'RANK';
     this.modal = null;
     this.ringIntensity = 0;
     this._syncBannerVisibility();
-    this._loadFriendRank();
-  }
-
-  async _loadFriendRank() {
-    const seq = ++this._rankLoadSeq;
-    const boxRect = this._getRankBoxRect(this.platform.width, this.platform.height);
-    this.platform.syncSharedCanvasSize(boxRect.w - 12, boxRect.h - 20);
-
-    if (!this.platform.isWeChat) {
-      this.rankAuthState = 'authorized';
-      return;
-    }
-
-    this.rankAuthState = 'checking';
-    const access = await this.platform.ensureFriendRankAccess();
-    if (seq !== this._rankLoadSeq || this.scene !== 'RANK') return;
-
-    if (!access.authorized) {
-      this.rankAuthState = access.privacyRejected ? 'privacy_rejected' : 'denied';
-      return;
-    }
-
-    this.rankAuthState = 'authorized';
-    const best = this.storage.data.bestScore || 0;
-    if (best > 0) {
-      await this.platform.submitCloudScore(best);
-      if (seq !== this._rankLoadSeq || this.scene !== 'RANK') return;
-    }
-    this.platform.requestOpenDataRank({ selfScore: best });
-  }
-
-  async _onRequestRankAuthAgain() {
-    this.audio.playClick();
-    if (this.rankAuthState === 'denied') {
-      const res = await this.platform.openFriendRankSetting();
-      if (res.authorized) {
-        this._loadFriendRank();
-      } else {
-        this.showToast('请在设置中打开「微信朋友信息」权限后再试');
-      }
-    } else {
-      this._loadFriendRank();
-    }
   }
 
   /**
@@ -609,7 +550,7 @@ export class TimeTapGame {
     const top = this.platform.safeTop;
     const bottom = H - this.platform.safeBottom;
 
-    // 1. 顶部对称三段轻胶囊：左上「规则」+ 居中「★ 最高 X 分」+ 右上「音 | 震」
+    // 1. 顶部对称轻胶囊：左上「规则」+ 右上「音 | 震」
     const pillH = 30;
     const helpPill = { x: 18, y: top + 2, w: 60, h: pillH };
     drawCard(ctx, helpPill.x, helpPill.y, helpPill.w, helpPill.h, {
@@ -628,27 +569,6 @@ export class TimeTapGame {
       this.audio.playClick();
       this.modal = 'HELP';
     });
-
-    // 居中独立「★ 最高 X 分」轻胶囊
-    const bestLabel = `最高 ${this.storage.data.bestScore} 分`;
-    ctx.save();
-    ctx.font = '800 13px -apple-system, "PingFang SC", sans-serif';
-    const bestTextW = ctx.measureText(bestLabel).width;
-    const bestW = Math.max(96, bestTextW + 38);
-    const bestPill = { x: (W - bestW) / 2, y: top + 2, w: bestW, h: pillH };
-    drawCard(ctx, bestPill.x, bestPill.y, bestPill.w, bestPill.h, {
-      radius: 15,
-      fill: 'rgba(255, 255, 255, 0.88)',
-      border: 'rgba(226, 206, 182, 0.78)',
-      borderWidth: 1,
-      shadow: 'rgba(130, 88, 52, 0.05)'
-    });
-    drawStar(ctx, bestPill.x + 17, bestPill.y + pillH / 2, 6.5, true);
-    ctx.fillStyle = '#5C4636';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(bestLabel, bestPill.x + 28, bestPill.y + pillH / 2 + 0.5);
-    ctx.restore();
 
     const toggleW = 74;
     const togglePill = { x: W - 18 - toggleW, y: top + 2, w: toggleW, h: pillH };
@@ -779,7 +699,7 @@ export class TimeTapGame {
     const halfW = (btnW - 12) / 2;
     const subY = buttonsTop + 64;
     const rankRect = { x: btnX, y: subY, w: halfW, h: 44 };
-    this._drawSoftWhitePillButton(ctx, rankRect, '排行榜', this.ui.isPressed('home_rank'));
+    this._drawSoftWhitePillButton(ctx, rankRect, '历史记录', this.ui.isPressed('home_rank'));
     this.ui.register('home_rank', rankRect, () => this.goRank());
 
     const shareRect = { x: btnX + halfW + 12, y: subY, w: halfW, h: 44 };
@@ -852,12 +772,13 @@ export class TimeTapGame {
     ctx.restore();
   }
 
-  // ==================== 好友排行榜渲染 ====================
+  // ==================== 个人历史战绩渲染 ====================
 
   _renderRank(ctx, W, H) {
     const top = this.platform.safeTop;
     const bottom = H - this.platform.safeBottom;
 
+    // 1. 顶部导航栏：返回 + 个人历史战绩 + 排序切换按钮
     const backRect = { x: 16, y: top, w: 68, h: 36 };
     drawCandyButton(ctx, backRect, {
       label: '返回',
@@ -870,33 +791,90 @@ export class TimeTapGame {
     });
     this.ui.register('rank_back', backRect, () => this.goHome());
 
-    const refreshRect = { x: W - 16 - 68, y: top, w: 68, h: 36 };
-    drawCandyButton(ctx, refreshRect, {
-      label: '刷新',
+    const sortW = 84;
+    const sortRect = { x: W - 16 - sortW, y: top, w: sortW, h: 36 };
+    const isBestSort = this.recordsSortBy === 'best';
+    drawCandyButton(ctx, sortRect, {
+      label: isBestSort ? '高分榜' : '最近局',
       bg: '#FFFFFF',
       shadow: '#E5D3BE',
       textColor: COLORS.coralDark,
       radius: 14,
-      fontSize: 14,
-      pressed: this.ui.isPressed('rank_refresh')
+      fontSize: 13,
+      pressed: this.ui.isPressed('rank_sort')
     });
-    this.ui.register('rank_refresh', refreshRect, () => {
+    this.ui.register('rank_sort', sortRect, () => {
       this.audio.playClick();
-      this._loadFriendRank();
-      this.showToast('正在同步最新好友成绩…', 1.4);
+      this.recordsSortBy = isBestSort ? 'recent' : 'best';
+      this.showToast(this.recordsSortBy === 'best' ? '已按个人最高分排序' : '已按最近游玩时间排序', 1.4);
     });
 
     ctx.font = '800 20px -apple-system, "PingFang SC", sans-serif';
     ctx.fillStyle = COLORS.textMain;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('好友最高分榜', W / 2, top + 18);
+    ctx.fillText('历史记录', W / 2, top + 18);
 
-    // 排行榜主容器
-    const boxRect = this._getRankBoxRect(W, H);
-    const boxTop = boxRect.y;
-    const boxH = boxRect.h;
-    const inviteH = 50;
+    // 2. 顶部个人生涯三格统计卡片
+    const summaryY = top + 50;
+    const summaryH = 72;
+    const summaryRect = { x: 18, y: summaryY, w: W - 36, h: summaryH };
+    drawCard(ctx, summaryRect.x, summaryRect.y, summaryRect.w, summaryRect.h, {
+      radius: 18,
+      fill: '#FFF6E6',
+      border: '#F2D8B6',
+      borderWidth: 2,
+      shadow: 'rgba(130, 88, 52, 0.06)'
+    });
+
+    const stats = [
+      { label: '历史最高分', value: `${this.storage.data.bestScore || 0}`, unit: '分', color: COLORS.coralDark },
+      { label: '最高闯关', value: `${this.storage.data.bestRound || 0}`, unit: '轮', color: COLORS.mintDark },
+      { label: '完美 0.00', value: `${this.storage.data.totalPerfects || 0}`, unit: '次', color: '#B87200' }
+    ];
+    const colW = summaryRect.w / 3;
+    ctx.save();
+    stats.forEach((st, idx) => {
+      const colCx = summaryRect.x + colW * (idx + 0.5);
+      if (idx > 0) {
+        ctx.strokeStyle = 'rgba(218, 191, 160, 0.65)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(summaryRect.x + colW * idx, summaryY + 14);
+        ctx.lineTo(summaryRect.x + colW * idx, summaryY + summaryH - 14);
+        ctx.stroke();
+      }
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = '600 11.5px -apple-system, "PingFang SC", sans-serif';
+      ctx.fillStyle = COLORS.textSub;
+      ctx.fillText(st.label, colCx, summaryY + 22);
+
+      const numFont = '900 22px "DIN Alternate", "Avenir Next", sans-serif';
+      const uFont = '700 12px -apple-system, "PingFang SC", sans-serif';
+      ctx.font = numFont;
+      const nw = ctx.measureText(st.value).width;
+      ctx.font = uFont;
+      const uw = ctx.measureText(st.unit).width;
+      const totalW = nw + 3 + uw;
+      const sx = colCx - totalW / 2;
+
+      ctx.textAlign = 'left';
+      ctx.font = numFont;
+      ctx.fillStyle = st.color;
+      ctx.fillText(st.value, sx, summaryY + 48);
+      ctx.font = uFont;
+      ctx.fillStyle = COLORS.textMain;
+      ctx.fillText(st.unit, sx + nw + 3, summaryY + 50);
+    });
+    ctx.restore();
+
+    // 3. 历史战绩列表容器
+    const boxTop = summaryY + summaryH + 12;
+    const shareBtnH = 50;
+    const bannerReserve = this.ads.isRealBannerEnabled() ? 66 : 14;
+    const boxH = Math.max(240, bottom - bannerReserve - shareBtnH - 22 - boxTop);
+    const boxRect = { x: 18, y: boxTop, w: W - 36, h: boxH };
 
     drawCard(ctx, boxRect.x, boxRect.y, boxRect.w, boxRect.h, {
       radius: 22,
@@ -905,82 +883,117 @@ export class TimeTapGame {
       borderWidth: 2
     });
 
-    if (this.platform.isWeChat) {
-      if (this.rankAuthState === 'checking') {
-        ctx.save();
-        ctx.font = '700 14px -apple-system, "PingFang SC", sans-serif';
-        ctx.fillStyle = COLORS.textSub;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText('正在拉取微信好友排行榜…', W / 2, boxTop + boxH / 2);
-        ctx.restore();
-      } else if (this.rankAuthState === 'denied' || this.rankAuthState === 'privacy_rejected') {
-        this._renderRankAuthGuide(ctx, W, boxRect);
-      } else if (this.platform.sharedCanvas) {
-        // 微信小游戏环境：同步尺寸后把开放数据域共享画布贴入卡片
-        this.platform.syncSharedCanvasSize(boxRect.w - 12, boxRect.h - 20);
-        try {
-          ctx.drawImage(this.platform.sharedCanvas, boxRect.x + 6, boxRect.y + 10, boxRect.w - 12, boxRect.h - 20);
-        } catch (e) {
-          // ignore
-        }
-      }
-    } else {
-      // 浏览器预览环境：展示融合本人实时最高分的趣味模拟好友榜
-      const list = [
-        ...MOCK_FRIENDS,
-        { nickname: '我（当前纪录）', score: this.storage.data.bestScore, isSelf: true }
-      ].sort((a, b) => b.score - a.score);
+    const list = this.storage.getHistoryList(this.recordsSortBy);
+    const bestScore = this.storage.data.bestScore || 0;
 
-      ctx.font = '600 11px -apple-system, "PingFang SC", sans-serif';
+    if (!list || list.length === 0) {
+      ctx.save();
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = '800 16px -apple-system, "PingFang SC", sans-serif';
+      ctx.fillStyle = COLORS.textMain;
+      ctx.fillText('还没有历史记录哦', W / 2, boxTop + boxH * 0.38);
+
+      ctx.font = '600 13px -apple-system, "PingFang SC", sans-serif';
+      ctx.fillStyle = COLORS.textSub;
+      ctx.fillText('快去开启第一局挑战，冲刺 +100 分完美卡点吧！', W / 2, boxTop + boxH * 0.48);
+      ctx.restore();
+
+      const playBtnW = Math.min(210, boxRect.w - 64);
+      const playBtn = { x: W / 2 - playBtnW / 2, y: boxTop + boxH * 0.58, w: playBtnW, h: 46 };
+      drawCandyButton(ctx, playBtn, {
+        label: '立即开启第一局',
+        bg: COLORS.mint,
+        shadow: COLORS.mintDark,
+        radius: 16,
+        fontSize: 15,
+        pressed: this.ui.isPressed('rank_empty_start')
+      });
+      this.ui.register('rank_empty_start', playBtn, () => {
+        this.audio.playClick();
+        this.startNewRun(1);
+      });
+    } else {
+      ctx.save();
+      ctx.font = '600 11.5px -apple-system, "PingFang SC", sans-serif';
       ctx.fillStyle = COLORS.textLight;
       ctx.textAlign = 'center';
-      ctx.fillText('微信好友历史最高分排名 · 实时同步个人纪录', W / 2, boxTop + 20);
+      ctx.textBaseline = 'middle';
+      const subtitle = isBestSort
+        ? `个人高分榜 · 共挑战 ${Math.max(list.length, this.storage.data.totalRuns || 0)} 局（点右上角切换最近局）`
+        : `最近游玩记录 · 共挑战 ${Math.max(list.length, this.storage.data.totalRuns || 0)} 局（点右上角切换高分榜）`;
+      ctx.fillText(subtitle, W / 2, boxTop + 20, boxRect.w - 24);
+      ctx.restore();
 
       const listTop = boxTop + 36;
       const gap = 8;
-      const rowH = Math.min(54, Math.floor((boxH - 50 - gap * 5) / 6));
+      const availH = boxH - 46;
+      const maxRows = Math.max(4, Math.min(7, Math.floor((availH + gap) / (50 + gap))));
+      const visible = list.slice(0, maxRows);
+      const rowH = Math.min(54, Math.floor((availH - gap * Math.max(0, visible.length - 1)) / Math.max(4, visible.length)));
       const medalColors = ['#FFB800', '#A7B4C2', '#D9895B'];
 
-      list.slice(0, 6).forEach((item, idx) => {
+      let markedTopBest = false;
+      visible.forEach((item, idx) => {
         const ry = listTop + idx * (rowH + gap);
+        const isTopBest = !markedTopBest && bestScore > 0 && item.score === bestScore;
+        if (isTopBest) markedTopBest = true;
+
         drawCard(ctx, boxRect.x + 12, ry, boxRect.w - 24, rowH, {
           radius: 14,
-          fill: item.isSelf ? '#FFF5D6' : '#FFFFFF',
-          border: item.isSelf ? COLORS.starGold : '#EFE0CE',
-          borderWidth: item.isSelf ? 2.5 : 1.5,
+          fill: isTopBest ? '#FFF6DB' : '#FFFFFF',
+          border: isTopBest ? COLORS.starGold : '#EFE0CE',
+          borderWidth: isTopBest ? 2.2 : 1.4,
           shadow: null
         });
 
-        const cx = boxRect.x + 38;
+        const cx = boxRect.x + 36;
         const cy = ry + rowH / 2;
+        ctx.save();
         ctx.beginPath();
-        ctx.arc(cx, cy, 14, 0, Math.PI * 2);
-        ctx.fillStyle = medalColors[idx] || '#E7D8C9';
+        ctx.arc(cx, cy, 13.5, 0, Math.PI * 2);
+        if (isBestSort) {
+          ctx.fillStyle = medalColors[idx] || '#E7D8C9';
+        } else {
+          ctx.fillStyle = isTopBest ? '#FFB800' : '#E7D8C9';
+        }
         ctx.fill();
 
-        ctx.font = '800 14px -apple-system, "PingFang SC", sans-serif';
-        ctx.fillStyle = idx < 3 ? '#FFFFFF' : COLORS.textSub;
+        ctx.font = '800 13px -apple-system, "PingFang SC", sans-serif';
+        ctx.fillStyle = (isBestSort && idx < 3) || isTopBest ? '#FFFFFF' : COLORS.textSub;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText(String(idx + 1), cx, cy + 0.5);
 
-        ctx.textAlign = 'left';
-        ctx.font = item.isSelf ? '800 15px -apple-system, "PingFang SC", sans-serif' : '700 14px -apple-system, "PingFang SC", sans-serif';
-        ctx.fillStyle = COLORS.textMain;
-        ctx.fillText(item.nickname, cx + 26, cy + 0.5);
-
+        // 右侧分数先测宽，确保中间战绩说明不挤压重叠
+        const scoreStr = `${item.score} 分`;
+        ctx.font = '900 18px "DIN Alternate", "Avenir Next", sans-serif';
+        const scoreW = ctx.measureText(scoreStr).width;
+        const scoreRightX = boxRect.x + boxRect.w - 24;
         ctx.textAlign = 'right';
-        ctx.font = '900 17px "DIN Alternate", "Avenir Next", sans-serif';
-        ctx.fillStyle = item.isSelf ? COLORS.coralDark : COLORS.textMain;
-        ctx.fillText(`${item.score} 分`, boxRect.x + boxRect.w - 24, cy + 0.5);
+        ctx.fillStyle = isTopBest ? COLORS.coralDark : COLORS.textMain;
+        ctx.fillText(scoreStr, scoreRightX, cy + 0.5);
+
+        // 中间双行：闯关轮数/完美次数 + 游玩时间
+        const infoX = cx + 24;
+        const infoMaxW = Math.max(90, scoreRightX - scoreW - infoX - 12);
+        ctx.textAlign = 'left';
+        ctx.font = '800 13.5px -apple-system, "PingFang SC", sans-serif';
+        ctx.fillStyle = COLORS.textMain;
+        const mainLine = `闯过 ${item.rounds || 0} 轮 · 完美 ${item.perfects || 0} 次${isTopBest ? ' · 最佳' : ''}`;
+        ctx.fillText(mainLine, infoX, cy - 8, infoMaxW);
+
+        ctx.font = '600 11px -apple-system, "PingFang SC", sans-serif';
+        ctx.fillStyle = COLORS.textLight;
+        ctx.fillText(formatRecordTime(item.ts), infoX, cy + 10, infoMaxW);
+        ctx.restore();
       });
     }
 
-    // 底部邀请好友按钮
-    const inviteRect = { x: 24, y: boxTop + boxH + 14, w: W - 48, h: inviteH };
+    // 4. 底部分享按钮（使用 5:4 首页风格精美封面）
+    const inviteRect = { x: 24, y: boxTop + boxH + 14, w: W - 48, h: shareBtnH };
     drawCandyButton(ctx, inviteRect, {
-      label: '邀请微信好友来比拼',
+      label: bestScore > 0 ? '炫耀最高记录给好友' : '分享给微信好友一起来玩',
       bg: COLORS.coral,
       shadow: COLORS.coralDark,
       radius: 18,
@@ -989,74 +1002,13 @@ export class TimeTapGame {
     });
     this.ui.register('rank_invite', inviteRect, () => {
       this.audio.playClick();
-      const best = this.storage.data.bestScore || 0;
-      const title = best > 0
-        ? `我在《停准这一秒》最高拿了 ${best} 分！越往后闹钟越怪，敢来破纪录吗？`
+      const title = bestScore > 0
+        ? `我在《停准这一秒》最高拿了 ${bestScore} 分！越往后闹钟越怪，敢来破纪录吗？`
         : '这个闹钟越往后越怪！来《停准这一秒》比比谁的总分最高！';
-      this._triggerShare(title, { score: best, isRunBoast: false });
+      this._triggerShare(title, { score: bestScore, isRunBoast: false });
     });
 
     this._renderBannerPlaceholder(ctx, W, bottom - 52);
-  }
-
-  _renderRankAuthGuide(ctx, W, boxRect) {
-    const best = this.storage.data.bestScore || 0;
-    const cx = W / 2;
-
-    // 顶部先兜底展示个人最高分卡片，避免画面空荡
-    const selfRect = { x: boxRect.x + 16, y: boxRect.y + 20, w: boxRect.w - 32, h: 64 };
-    drawCard(ctx, selfRect.x, selfRect.y, selfRect.w, selfRect.h, {
-      radius: 16,
-      fill: '#FFF6DB',
-      border: COLORS.starGold,
-      borderWidth: 2,
-      shadow: null
-    });
-    drawStar(ctx, selfRect.x + 28, selfRect.y + 32, 11, true);
-    ctx.save();
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.font = '800 15px -apple-system, "PingFang SC", sans-serif';
-    ctx.fillStyle = COLORS.textMain;
-    ctx.fillText('我的历史最高分', selfRect.x + 48, selfRect.y + 32);
-
-    ctx.textAlign = 'right';
-    ctx.font = '900 20px "DIN Alternate", "Avenir Next", sans-serif';
-    ctx.fillStyle = COLORS.coralDark;
-    ctx.fillText(`${best} 分`, selfRect.x + selfRect.w - 18, selfRect.y + 32);
-
-    const midY = boxRect.y + Math.max(150, boxRect.h * 0.46);
-    ctx.textAlign = 'center';
-    ctx.font = '800 16px -apple-system, "PingFang SC", sans-serif';
-    ctx.fillStyle = COLORS.textMain;
-    const heading = this.rankAuthState === 'privacy_rejected'
-      ? '需要同意隐私协议查看好友榜'
-      : '尚未开启「微信朋友信息」权限';
-    ctx.fillText(heading, cx, midY - 18);
-
-    ctx.font = '600 13px -apple-system, "PingFang SC", sans-serif';
-    ctx.fillStyle = COLORS.textSub;
-    drawWrappedText(
-      ctx,
-      '开启后即可自动展示你和微信好友的头像、昵称与最高分排名（零注册，安全合规）。',
-      cx,
-      midY + 14,
-      boxRect.w - 64,
-      20
-    );
-    ctx.restore();
-
-    const btnW = Math.min(240, boxRect.w - 64);
-    const authBtn = { x: cx - btnW / 2, y: midY + 62, w: btnW, h: 48 };
-    drawCandyButton(ctx, authBtn, {
-      label: this.rankAuthState === 'denied' ? '去设置开启好友排行权限' : '授权查看微信好友榜',
-      bg: COLORS.mint,
-      shadow: COLORS.mintDark,
-      radius: 16,
-      fontSize: 15,
-      pressed: this.ui.isPressed('rank_auth_btn')
-    });
-    this.ui.register('rank_auth_btn', authBtn, () => this._onRequestRankAuthAgain());
   }
 
   // ==================== 无尽游玩界面渲染 ====================
@@ -1968,13 +1920,13 @@ export class TimeTapGame {
       this.startNewRun(1);
     });
 
-    // 好友排行榜 + 炫耀给好友
+    // 历史记录 + 炫耀给好友
     const subY = cy + 336;
     const subW = (cw - 48 - 12) / 2;
 
     const rankRect = { x: cx + 24, y: subY, w: subW, h: 46 };
     drawCandyButton(ctx, rankRect, {
-      label: '好友排行榜',
+      label: '历史记录',
       bg: COLORS.mint,
       shadow: COLORS.mintDark,
       radius: 14,

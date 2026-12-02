@@ -6,7 +6,7 @@
 export const GAME_INFO = {
   name: '停准这一秒',
   subtitle: '手速与节奏大挑战 · 停准拿 100 分！',
-  version: '1.0.0',
+  version: '1.0.2',
   appId: 'wxd81d21a36ed0b6d0'
 };
 
