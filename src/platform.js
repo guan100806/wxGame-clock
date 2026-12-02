@@ -26,6 +26,8 @@ export class PlatformAdapter {
     this._ignoreNextShowReset = false;
     this._overlayActionStartedAt = 0;
     this._shareConfigProvider = null;
+    this._gameClubButton = null;
+    this._gameClubVisible = false;
   }
 
   init(existingCanvas = null) {
@@ -321,6 +323,68 @@ export class PlatformAdapter {
       } catch (e) {
         // ignore
       }
+    }
+  }
+
+  /**
+   * 同步微信原生「内置游戏圈」按钮的显示与位置（仅在首页无弹窗时展示，切页或弹窗时立即隐藏）
+   */
+  syncGameClubButton(visible, rect) {
+    if (!this.isWeChat || typeof wx.createGameClubButton !== 'function') {
+      return false;
+    }
+
+    if (!visible) {
+      if (this._gameClubButton && this._gameClubVisible) {
+        try {
+          this._gameClubButton.hide();
+        } catch (e) {
+          // ignore
+        }
+        this._gameClubVisible = false;
+      }
+      return true;
+    }
+
+    if (!rect) return true;
+
+    try {
+      if (!this._gameClubButton) {
+        this._gameClubButton = wx.createGameClubButton({
+          type: 'text',
+          text: '游戏圈',
+          style: {
+            left: Math.round(rect.x),
+            top: Math.round(rect.y),
+            width: Math.round(rect.w),
+            height: Math.round(rect.h),
+            lineHeight: Math.round(rect.h),
+            backgroundColor: '#FFFDF9',
+            borderColor: '#E2CEB6',
+            borderWidth: 1,
+            borderRadius: Math.round(rect.h / 2),
+            color: '#6B5647',
+            fontSize: 13,
+            textAlign: 'center'
+          }
+        });
+        if (this._gameClubButton && typeof this._gameClubButton.onTap === 'function') {
+          this._gameClubButton.onTap(() => {
+            this.markInternalOverlayAction();
+          });
+        }
+        if (this._gameClubButton && typeof this._gameClubButton.show === 'function') {
+          this._gameClubButton.show();
+        }
+        this._gameClubVisible = true;
+      } else if (!this._gameClubVisible) {
+        this._gameClubButton.show();
+        this._gameClubVisible = true;
+      }
+      return true;
+    } catch (e) {
+      console.warn('[Platform] createGameClubButton failed:', e);
+      return false;
     }
   }
 

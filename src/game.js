@@ -471,6 +471,11 @@ export class TimeTapGame {
     this.ui.clear();
     this._drawBackground(ctx, W, H);
 
+    // 同步微信原生「内置游戏圈」按钮显隐：仅在首页且无任何弹窗/遮罩时显示
+    const showGameClub = this.scene === 'HOME' && !this.modal && !this.ads.simState.active;
+    const gameClubRect = { x: 86, y: this.platform.safeTop + 2, w: 64, h: 30 };
+    this.platform.syncGameClubButton(showGameClub, gameClubRect);
+
     if (this.scene === 'HOME') {
       this._renderHome(ctx, W, H);
     } else if (this.scene === 'RANK') {
@@ -569,6 +574,27 @@ export class TimeTapGame {
       this.audio.playClick();
       this.modal = 'HELP';
     });
+
+    // 非微信环境（电脑浏览器预览）绘制同款「游戏圈」轻胶囊占位；微信真机由原生 wx.createGameClubButton 渲染
+    if (!this.platform.isWeChat) {
+      const clubPill = { x: 86, y: top + 2, w: 64, h: pillH };
+      drawCard(ctx, clubPill.x, clubPill.y, clubPill.w, clubPill.h, {
+        radius: 15,
+        fill: this.ui.isPressed('home_club') ? '#F6EEE3' : 'rgba(255, 255, 255, 0.88)',
+        border: 'rgba(226, 206, 182, 0.78)',
+        borderWidth: 1,
+        shadow: 'rgba(130, 88, 52, 0.05)'
+      });
+      ctx.font = '700 13px -apple-system, "PingFang SC", sans-serif';
+      ctx.fillStyle = '#6B5647';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('游戏圈', clubPill.x + clubPill.w / 2, clubPill.y + pillH / 2 + 0.5);
+      this.ui.register('home_club', clubPill, () => {
+        this.audio.playClick();
+        this.showToast('微信小游戏真机中将直接进入官方游戏圈！');
+      });
+    }
 
     const toggleW = 74;
     const togglePill = { x: W - 18 - toggleW, y: top + 2, w: toggleW, h: pillH };
