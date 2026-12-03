@@ -20,6 +20,7 @@ export class PlatformAdapter {
     this._touchHandlers = { start: [], move: [], end: [] };
     this._showHandlers = [];
     this._hideHandlers = [];
+    this._updateReadyHandlers = [];
     this._pointerDown = false;
 
     this._hasHidden = false;
@@ -28,6 +29,8 @@ export class PlatformAdapter {
     this._shareConfigProvider = null;
     this._gameClubButton = null;
     this._gameClubVisible = false;
+    this._updateManager = null;
+    this._updateReady = false;
   }
 
   init(existingCanvas = null) {
@@ -163,6 +166,69 @@ export class PlatformAdapter {
         };
       });
     }
+
+    this._initUpdateManager();
+  }
+
+  /**
+   * 微信小游戏新版本自动检测（下载就绪后通知游戏主控弹出游戏同款自定义更新卡片）
+   */
+  _initUpdateManager() {
+    if (typeof wx.getUpdateManager !== 'function') return;
+    try {
+      const updateManager = wx.getUpdateManager();
+      if (!updateManager) return;
+      this._updateManager = updateManager;
+
+      if (typeof updateManager.onCheckForUpdate === 'function') {
+        updateManager.onCheckForUpdate((res) => {
+          if (res && res.hasUpdate) {
+            console.log('[Platform] 检测到新版本，正在后台下载…');
+          }
+        });
+      }
+
+      updateManager.onUpdateReady(() => {
+        this._updateReady = true;
+        this._updateReadyHandlers.forEach((fn) => {
+          try {
+            fn();
+          } catch (e) {
+            // ignore
+          }
+        });
+      });
+
+      updateManager.onUpdateFailed(() => {
+        console.warn('[Platform] 新版本下载失败，将在下次冷启动时自动重试');
+      });
+    } catch (e) {
+      // ignore
+    }
+  }
+
+  onUpdateReady(fn) {
+    if (typeof fn !== 'function') return;
+    this._updateReadyHandlers.push(fn);
+    if (this._updateReady) {
+      try {
+        fn();
+      } catch (e) {
+        // ignore
+      }
+    }
+  }
+
+  applyUpdate() {
+    if (this._updateManager && typeof this._updateManager.applyUpdate === 'function') {
+      try {
+        this._updateManager.applyUpdate();
+        return true;
+      } catch (e) {
+        console.warn('[Platform] applyUpdate failed:', e);
+      }
+    }
+    return false;
   }
 
   _initWeb(existingCanvas) {

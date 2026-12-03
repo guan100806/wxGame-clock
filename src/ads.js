@@ -13,6 +13,8 @@ export class AdManager {
     this.bannerAd = null;
     this.bannerVisible = false;
     this._pendingResolve = null;
+    this._retryingLoad = false;
+    this._isShowingRewarded = false;
 
     // 模拟广告播放状态（给主渲染循环绘制倒计时浮层）
     this.simState = {
@@ -56,46 +58,80 @@ export class AdManager {
     return this._showSimulatedRewarded(reason);
   }
 
+  /**
+   * 提前初始化激励视频实例（微信会自动在后台预拉取广告，点击时秒播更丝滑）
+   */
+  preloadRewardedVideo() {
+    if (!this.isRealRewardedEnabled()) return;
+    this._ensureRewardedVideo();
+  }
+
+  _ensureRewardedVideo() {
+    if (this.rewardedVideo) return this.rewardedVideo;
+    this.rewardedVideo = wx.createRewardedVideoAd({
+      adUnitId: AD_CONFIG.rewardedVideoAdUnitId
+    });
+    this.rewardedVideo.onError((err) => {
+      console.warn('[AdManager] rewardedVideo error:', err);
+      // 若正在自动 load() 重试拉流，不要提前结束本次等待，交由重试链路统一收口
+      if (this._pendingResolve && !this._retryingLoad) {
+        const fn = this._pendingResolve;
+        this._pendingResolve = null;
+        this._isShowingRewarded = false;
+        fn({ completed: false, simulated: false, message: '广告加载失败，请稍后再试' });
+      }
+    });
+    this.rewardedVideo.onClose((res) => {
+      const isEnded = !res || res.isEnded;
+      if (this._pendingResolve) {
+        const fn = this._pendingResolve;
+        this._pendingResolve = null;
+        this._retryingLoad = false;
+        this._isShowingRewarded = false;
+        fn({ completed: Boolean(isEnded), simulated: false });
+      }
+    });
+    return this.rewardedVideo;
+  }
+
   _showRealRewarded() {
+    if (this._isShowingRewarded) {
+      return Promise.resolve({ completed: false, simulated: false, message: '广告正在加载中…' });
+    }
     return new Promise((resolve) => {
       try {
-        if (!this.rewardedVideo) {
-          this.rewardedVideo = wx.createRewardedVideoAd({
-            adUnitId: AD_CONFIG.rewardedVideoAdUnitId
-          });
-          this.rewardedVideo.onError((err) => {
-            if (this._pendingResolve) {
-              const fn = this._pendingResolve;
-              this._pendingResolve = null;
-              fn({ completed: false, simulated: false, message: '广告加载失败，请稍后再试' });
-            }
-            console.warn('[AdManager] rewardedVideo error:', err);
-          });
-          this.rewardedVideo.onClose((res) => {
-            const isEnded = !res || res.isEnded;
-            if (this._pendingResolve) {
-              const fn = this._pendingResolve;
-              this._pendingResolve = null;
-              fn({ completed: Boolean(isEnded), simulated: false });
-            }
-          });
-        }
-
+        const video = this._ensureRewardedVideo();
+        this._isShowingRewarded = true;
+        this._retryingLoad = true;
         this._pendingResolve = resolve;
         this.platform.markInternalOverlayAction();
-        this.rewardedVideo.show().catch(() => {
-          this.rewardedVideo.load().then(() => {
-            this.platform.markInternalOverlayAction();
-            return this.rewardedVideo.show();
-          }).catch(() => {
-            if (this._pendingResolve) {
-              const fn = this._pendingResolve;
-              this._pendingResolve = null;
-              fn({ completed: false, simulated: false, message: '暂无可用视频广告' });
-            }
+
+        video.show()
+          .then(() => {
+            this._retryingLoad = false;
+          })
+          .catch(() => {
+            // 首次广告尚未缓存完成，主动拉取后再展示一次
+            video.load()
+              .then(() => {
+                this._retryingLoad = false;
+                this.platform.markInternalOverlayAction();
+                return video.show();
+              })
+              .catch((err) => {
+                console.warn('[AdManager] rewardedVideo retry failed:', err);
+                this._retryingLoad = false;
+                if (this._pendingResolve) {
+                  const fn = this._pendingResolve;
+                  this._pendingResolve = null;
+                  this._isShowingRewarded = false;
+                  fn({ completed: false, simulated: false, message: '暂无可用视频广告，请稍后再试' });
+                }
+              });
           });
-        });
       } catch (e) {
+        this._retryingLoad = false;
+        this._isShowingRewarded = false;
         resolve({ completed: false, simulated: false, message: '广告组件初始化失败' });
       }
     });
