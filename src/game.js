@@ -1,12 +1,13 @@
 /**
- * 《停准这一秒》无尽积分挑战版 核心主控与场景状态机
+ * 《停准这一秒》无尽积分挑战版 核心主控与场景状态机（v1.0.5 创意怪招 + 黄金翻倍版）
  * 场景：HOME（首页）、RANK（个人历史战绩）、PLAY（无尽轮次挑战与微调）
- * 弹窗：HELP（玩法说明）、AD_PROMPT（道具补给）、REVIVE（超 0.50 秒淘汰时每局限 1 次看视频复活）、GAME_OVER（总分结算与炫耀）
+ * 弹窗：HELP（玩法说明）、AD_PROMPT（道具补给）、REVIVE（超差淘汰时每局限 1 次看视频复活）、BUFF_REWARD（黄金翻倍轮惊喜 Buff）、GAME_OVER（总分结算与炫耀）
  */
 
-import { AD_CONFIG, COLORS, GAME_INFO, JUDGE_CONFIG } from './config.js';
+import { AD_CONFIG, COLORS, COMBO_CONFIG, GAME_INFO, GOLDEN_BUFFS, INITIAL_PROPS, JUDGE_CONFIG, MILESTONE_TITLES } from './config.js';
 import { formatCs, formatDiffCs, generateRound, getRoundSpeedRate } from './rounds.js';
 import { drawCartoonAlarmClock } from './clockRenderer.js';
+import { DEMO_CATEGORIES, DemoShowcaseController } from './demoShowcase.js';
 import { ParticleSystem } from './particles.js';
 import { generateShareCardImage } from './shareCard.js';
 import { UIRegistry, drawCandyButton, drawCard, drawGimmickIcon, drawStar, drawStarsRow, drawWrappedText, roundRect } from './ui.js';
@@ -28,19 +29,31 @@ export class TimeTapGame {
 
     this.ui = new UIRegistry();
     this.particles = new ParticleSystem();
+    this.demoParticles = new ParticleSystem();
+    this.demoShowcase = new DemoShowcaseController(this.audio, this.demoParticles);
 
-    this.scene = 'HOME'; // 'HOME' | 'RANK' | 'PLAY'
-    this.modal = null;   // null | 'HELP' | 'AD_PROMPT' | 'REVIVE' | 'GAME_OVER'
+    this.scene = 'HOME'; // 'HOME' | 'RANK' | 'GUIDE' | 'PLAY'
+    this.modal = null;   // null | 'HELP' | 'AD_PROMPT' | 'REVIVE' | 'BUFF_REWARD' | 'GAME_OVER' | 'UPDATE_READY'
+    this.guideTab = 'DEMO'; // 'DEMO' | 'RULES'
+    this._demoStageCenter = { x: 195, y: 270 };
 
     this.animTime = 0;
     this.lastFrameMs = 0;
     this.toast = { text: '', life: 0, maxLife: 2.0 };
 
-    // 无尽单局状态
+    // 无尽单局状态（每次新开一局或退出重进均重置道具、连击、Buff 与看视频次数）
     this.roundNum = 1;
     this.totalScore = 0;
     this.perfectsInRun = 0;
+    this.comboStreak = 0;
+    this.activeBuff = null;       // null | 'shield' | 'magnet'（本轮生效）
+    this.nextRoundBuff = null;    // null | 'shield' | 'magnet'（下一轮生效）
+    this.pendingBuffReward = null;
+    this.milestoneBanner = { text: '', life: 0, maxLife: 3.2 };
+    this.unlockedMilestones = new Set();
     this.revivesUsed = 0;
+    this.propRefillsUsed = 0;
+    this.runProps = { ...INITIAL_PROPS };
     this.roundCfg = generateRound(1);
 
     // 单轮计时状态
@@ -50,6 +63,7 @@ export class TimeTapGame {
     this.stoppedCs = 0;
     this.slowActive = false;
     this.currentSpeedRate = 1.0;
+    this.spinAngle = 0;
     this.lastTickHalfSec = -1;
     this.ringIntensity = 0;
     this.transitionTimer = 0;
@@ -61,6 +75,9 @@ export class TimeTapGame {
 
     // 个人历史战绩排序方式：'best'（按高分排名） | 'recent'（按最新时间）
     this.recordsSortBy = 'best';
+
+    // 新版本更新就绪标记（若玩家正在计时则等空闲/回首页后再温和弹出）
+    this._pendingUpdatePrompt = false;
 
     this._bindEvents();
   }
@@ -82,11 +99,23 @@ export class TimeTapGame {
         this.resetToHome();
       }
     });
+
+    // 新版本在后台下载就绪后，展示与游戏画风一致的暖奶油糖果更新弹窗
+    this.platform.onUpdateReady(() => {
+      if (this.scene === 'PLAY' && this.playPhase === 'RUNNING') {
+        this._pendingUpdatePrompt = true;
+      } else if (!this.modal) {
+        this.modal = 'UPDATE_READY';
+      } else {
+        this._pendingUpdatePrompt = true;
+      }
+    });
   }
 
   start() {
     this.lastFrameMs = this.platform.now();
     this._syncBannerVisibility();
+    this.ads.preloadRewardedVideo();
     const tick = (nowMs) => {
       const dt = Math.min(0.05, Math.max(0.001, (nowMs - this.lastFrameMs) / 1000));
       this.lastFrameMs = nowMs;
@@ -129,6 +158,70 @@ export class TimeTapGame {
     }
   }
 
+  _resetRunProps() {
+    this.runProps = { ...INITIAL_PROPS };
+    this.propRefillsUsed = 0;
+  }
+
+  getRunPropCount(propKey) {
+    return Math.max(0, (this.runProps && this.runProps[propKey]) || 0);
+  }
+
+  useRunProp(propKey) {
+    if (this.getRunPropCount(propKey) <= 0) return false;
+    this.runProps[propKey] -= 1;
+    return true;
+  }
+
+  addRunProps(pack) {
+    Object.keys(pack).forEach((k) => {
+      this.runProps[k] = (this.runProps[k] || 0) + pack[k];
+    });
+  }
+
+  canRefillPropsInRun() {
+    return this.propRefillsUsed < JUDGE_CONFIG.maxPropRefillsPerRun;
+  }
+
+  _getCurrentFailOverCs() {
+    return this.activeBuff === 'shield' ? JUDGE_CONFIG.shieldFailOverCs : JUDGE_CONFIG.failOverCs;
+  }
+
+  _getComboBonus(streak) {
+    if (streak < 2) return 0;
+    return COMBO_CONFIG.bonusByStreak[streak] || COMBO_CONFIG.maxBonus;
+  }
+
+  _isAmbushTriggered() {
+    if (this.playPhase !== 'RUNNING' || !this.roundCfg.ambush) return false;
+    return this.roundCfg.isReverse
+      ? this.clockCsFloat <= this.roundCfg.targetCs + this.roundCfg.ambush.triggerRemainCs
+      : this.clockCsFloat >= this.roundCfg.targetCs - this.roundCfg.ambush.triggerRemainCs;
+  }
+
+  _getFakeoutStyle() {
+    if (this.playPhase !== 'RUNNING' || !this.roundCfg.fakeout) return null;
+    if (this.elapsedRealSec < this.roundCfg.fakeout.afterSec) return null;
+    return this.roundCfg.fakeout.style;
+  }
+
+  _checkMilestoneUnlock() {
+    let newest = null;
+    for (let i = 0; i < MILESTONE_TITLES.length; i++) {
+      const m = MILESTONE_TITLES[i];
+      if (this.totalScore >= m.score && !this.unlockedMilestones.has(m.score)) {
+        this.unlockedMilestones.add(m.score);
+        newest = m;
+      }
+    }
+    if (newest) {
+      this.milestoneBanner.text = newest.text;
+      this.milestoneBanner.life = 3.2;
+      this.milestoneBanner.maxLife = 3.2;
+      this.particles.burstConfetti(this.platform.width / 2, this.platform.safeTop + 72, 34);
+    }
+  }
+
   /**
    * 静默重置到首页初始状态（用于退出重进 / 好友通过分享链接打开）
    */
@@ -139,12 +232,21 @@ export class TimeTapGame {
     this.roundNum = 1;
     this.totalScore = 0;
     this.perfectsInRun = 0;
+    this.comboStreak = 0;
+    this.activeBuff = null;
+    this.nextRoundBuff = null;
+    this.pendingBuffReward = null;
+    this.milestoneBanner = { text: '', life: 0, maxLife: 3.2 };
+    this.unlockedMilestones = new Set();
     this.revivesUsed = 0;
+    this._resetRunProps();
     this.failInfo = null;
     this.gameOverInfo = null;
+    this.spinAngle = 0;
     this.ringIntensity = 0;
     this.transitionTimer = 0;
     this.particles.clear();
+    this.demoParticles.clear();
     this._syncBannerVisibility();
   }
 
@@ -161,14 +263,37 @@ export class TimeTapGame {
     this._syncBannerVisibility();
   }
 
+  goGuide(tab = 'DEMO') {
+    this.scene = 'GUIDE';
+    this.modal = null;
+    this.guideTab = tab;
+    this.ringIntensity = 0;
+    if (tab === 'DEMO') {
+      const stageCx = this.platform.width / 2;
+      const stageCy = this.platform.safeTop + 230;
+      this._demoStageCenter = { x: stageCx, y: stageCy };
+      this.demoShowcase.selectDemo('ambush', stageCx, stageCy);
+    } else {
+      this.audio.playClick();
+    }
+    this._syncBannerVisibility();
+  }
+
   /**
-   * 开启一局全新的无尽挑战（从第 startRound 轮起，默认第 1 轮）
+   * 开启一局全新的无尽挑战（从第 startRound 轮起，默认第 1 轮；道具、连击、Buff 与广告机会均重置为初始状态）
    */
   startNewRun(startRound = 1) {
     this.roundNum = Math.max(1, startRound);
     this.totalScore = 0;
     this.perfectsInRun = 0;
+    this.comboStreak = 0;
+    this.activeBuff = null;
+    this.nextRoundBuff = null;
+    this.pendingBuffReward = null;
+    this.milestoneBanner = { text: '', life: 0, maxLife: 3.2 };
+    this.unlockedMilestones = new Set();
     this.revivesUsed = 0;
+    this._resetRunProps();
     this.failInfo = null;
     this.gameOverInfo = null;
     this.scene = 'PLAY';
@@ -178,10 +303,14 @@ export class TimeTapGame {
     this._syncBannerVisibility();
   }
 
-  _prepareRound(roundNum, reuseExistingCfg = false) {
+  _prepareRound(roundNum, reuseExistingCfg = false, preserveActiveBuff = false) {
     this.roundNum = roundNum;
     if (!reuseExistingCfg) {
       this.roundCfg = generateRound(roundNum);
+      if (!preserveActiveBuff) {
+        this.activeBuff = this.nextRoundBuff;
+        this.nextRoundBuff = null;
+      }
     }
     this.playPhase = 'READY';
     this.elapsedRealSec = 0;
@@ -189,6 +318,7 @@ export class TimeTapGame {
     this.stoppedCs = this.roundCfg.startCs || 0;
     this.slowActive = false;
     this.currentSpeedRate = 1.0;
+    this.spinAngle = 0;
     this.lastTickHalfSec = -1;
     this.ringIntensity = 0;
     this.transitionTimer = 0;
@@ -212,17 +342,31 @@ export class TimeTapGame {
     this.clockCsFloat = this.stoppedCs;
     this.audio.playStop();
 
-    const diff = this.stoppedCs - this.roundCfg.targetCs;
-    const absDiff = Math.abs(diff);
+    let diff = this.stoppedCs - this.roundCfg.targetCs;
+    let absDiff = Math.abs(diff);
+    let magnetSnapped = false;
 
-    // 核心淘汰规则：停表瞬间误差 > 0.50 秒，直接淘汰（不能用微调道具救！）
-    if (absDiff > JUDGE_CONFIG.failOverCs) {
+    // 🧲 磁力吸盘 Buff：误差 <= 0.05 秒直接自动吸进 0.00！
+    if (this.activeBuff === 'magnet' && absDiff > 0 && absDiff <= JUDGE_CONFIG.magnetSnapCs) {
+      this.stoppedCs = this.roundCfg.targetCs;
+      this.clockCsFloat = this.stoppedCs;
+      diff = 0;
+      absDiff = 0;
+      magnetSnapped = true;
+    }
+
+    const failOverCs = this._getCurrentFailOverCs();
+    const mult = this.roundCfg.scoreMultiplier || 1;
+
+    // 核心淘汰规则：停表瞬间误差 > 容错线（常规 0.50 秒，护盾 0.70 秒），直接淘汰
+    if (absDiff > failOverCs) {
       this.playPhase = 'ELIMINATED';
       this.audio.playFail();
       this.platform.vibrate('heavy', this.storage.data.vibrateEnabled);
       this.failInfo = {
         diffCs: diff,
         absDiffCs: absDiff,
+        failOverCs,
         targetCs: this.roundCfg.targetCs,
         stoppedCs: this.stoppedCs
       };
@@ -236,13 +380,23 @@ export class TimeTapGame {
       return;
     }
 
-    // 误差 <= 0.50 秒：进入微调确认窗口（可直接使用道具凑 50 分 / 100 分）
+    // 在容错范围内：进入微调确认窗口（可直接使用道具凑满分）
     this.playPhase = 'TWEAK';
     this.platform.vibrate('medium', this.storage.data.vibrateEnabled);
-    if (diff === 0) {
+    if (magnetSnapped) {
+      this.ringIntensity = 0.9;
+      this.audio.playCheckpoint();
+      this.particles.burstSparkles(this.platform.width / 2, this.platform.height * 0.42, COLORS.starGold, 28);
+      this.particles.addPopup(this.platform.width / 2, this.platform.height * 0.34, '🧲 吸溜！自动吸进 0.00！', COLORS.sunDark, 21);
+    } else if (diff === 0) {
       this.ringIntensity = 0.75;
       this.particles.burstSparkles(this.platform.width / 2, this.platform.height * 0.42, COLORS.starGold, 22);
-      this.particles.addPopup(this.platform.width / 2, this.platform.height * 0.35, '精准 0.00! +100分!', COLORS.sunDark, 21);
+      this.particles.addPopup(this.platform.width / 2, this.platform.height * 0.35, `精准 0.00! +${100 * mult}分!`, COLORS.sunDark, 21);
+    } else if (this.activeBuff === 'shield' && absDiff > JUDGE_CONFIG.failOverCs) {
+      this.particles.burstSparkles(this.platform.width / 2, this.platform.height * 0.42, COLORS.mint, 18);
+      this.particles.addPopup(this.platform.width / 2, this.platform.height * 0.35, '🛡️ 护盾稳稳接住啦！', COLORS.mintDark, 19);
+    } else if (this.roundCfg.fakeout && this.elapsedRealSec >= this.roundCfg.fakeout.afterSec) {
+      this.particles.addPopup(this.platform.width / 2, this.platform.height * 0.35, '🎭 没被戏精骗到，稳！', '#D96B00', 18);
     }
   }
 
@@ -252,11 +406,11 @@ export class TimeTapGame {
       this.showToast('本轮已开启蜗牛慢放 0.5x');
       return;
     }
-    if (this.storage.getPropCount('slow') <= 0) {
+    if (this.getRunPropCount('slow') <= 0) {
       this.openAdPrompt();
       return;
     }
-    this.storage.useProp('slow');
+    this.useRunProp('slow');
     this.slowActive = true;
     this.audio.playSlow();
     this.platform.vibrate('light', this.storage.data.vibrateEnabled);
@@ -266,20 +420,21 @@ export class TimeTapGame {
 
   onUseTweakProp(propKey, deltaCs) {
     if (this.playPhase !== 'TWEAK') return;
-    if (this.storage.getPropCount(propKey) <= 0) {
+    if (this.getRunPropCount(propKey) <= 0) {
       this.openAdPrompt();
       return;
     }
 
     const nextCs = Math.max(0, this.stoppedCs + deltaCs);
     const nextAbsDiff = Math.abs(nextCs - this.roundCfg.targetCs);
-    // 防误操作保护：防止小朋友点反方向把自己调出 0.50 秒淘汰线
-    if (nextAbsDiff > JUDGE_CONFIG.failOverCs) {
+    const failOverCs = this._getCurrentFailOverCs();
+    // 防误操作保护：防止点反方向把自己调出淘汰线
+    if (nextAbsDiff > failOverCs) {
       this.showToast('方向点反啦，往目标数字靠近的方向调哦！');
       return;
     }
 
-    this.storage.useProp(propKey);
+    this.useRunProp(propKey);
     this.stoppedCs = nextCs;
     this.clockCsFloat = nextCs;
     this.audio.playTweak(deltaCs);
@@ -290,77 +445,143 @@ export class TimeTapGame {
     this.particles.addPopup(this.platform.width / 2, this.platform.height * 0.37, label, color, 20);
 
     if (nextCs === this.roundCfg.targetCs) {
+      const mult = this.roundCfg.scoreMultiplier || 1;
       this.ringIntensity = 0.9;
       this.audio.playCheckpoint();
       this.particles.burstSparkles(this.platform.width / 2, this.platform.height * 0.42, COLORS.starGold, 24);
-      this.particles.addPopup(this.platform.width / 2, this.platform.height * 0.32, '完美 0.00! +100分!', COLORS.sunDark, 22);
+      this.particles.addPopup(this.platform.width / 2, this.platform.height * 0.32, `完美 0.00! +${100 * mult}分!`, COLORS.sunDark, 22);
     }
   }
 
   onConfirmScore() {
     if (this.playPhase !== 'TWEAK') return;
-    const { stars, points } = this._evaluateCurrentTweak();
+    const { absDiff, stars, points, multiplier } = this._evaluateCurrentTweak();
 
-    this.totalScore += points;
+    // 完美连击加分：连续停进 <= 0.10 秒续上连击，第 2 连击起送 +20 / +30 / +40 / +50 暴击加分
+    if (absDiff <= COMBO_CONFIG.maxDiffCs) {
+      this.comboStreak += 1;
+    } else {
+      this.comboStreak = 0;
+    }
+    const comboBonus = this._getComboBonus(this.comboStreak);
+    const totalGain = points + comboBonus;
+
+    this.totalScore += totalGain;
     if (stars === 3) {
       this.perfectsInRun += 1;
     }
-    this.lastRoundGain = points;
+    this.lastRoundGain = totalGain;
     this.ringIntensity = stars >= 3 ? 1.0 : 0.45;
     this.audio.playWin(stars);
     this.platform.vibrate(stars >= 3 ? 'heavy' : 'medium', this.storage.data.vibrateEnabled);
 
     const W = this.platform.width;
-    this.particles.burstConfetti(W / 2, this.platform.height * 0.4, stars >= 3 ? 52 : 26);
+    const H = this.platform.height;
+    this.particles.burstConfetti(W / 2, H * 0.4, stars >= 3 ? 52 : 26);
+    const mainPopup = stars === 3
+      ? (multiplier > 1 ? `🌟 翻倍完美 +${points} 分！` : '完美 +100 分！')
+      : `+${points} 分！`;
     this.particles.addPopup(
       W / 2,
-      this.platform.height * 0.34,
-      stars === 3 ? '完美 +100 分！' : `+${points} 分！`,
+      H * 0.33,
+      mainPopup,
       stars === 3 ? COLORS.sunDark : COLORS.mintDark,
       24
     );
+    if (comboBonus > 0) {
+      this.particles.addPopup(W / 2, H * 0.41, `🔥 ${this.comboStreak}连击 暴击 +${comboBonus} 分！`, '#E65100', 19);
+    }
 
-    // 短暂庆祝后自动进入下一轮（无尽模式流畅衔接，不能重玩本轮）
+    // 检查是否跨过单局实时俏皮段位里程碑
+    this._checkMilestoneUnlock();
+
+    // 🌟 黄金翻倍轮通关：随机抽取 1 个俏皮惊喜 Buff，并弹出醒目夸夸祝贺卡！
+    if (this.roundCfg.isGolden) {
+      const buff = GOLDEN_BUFFS[Math.floor(Math.random() * GOLDEN_BUFFS.length)];
+      if (buff.type === 'gift_props') {
+        this.addRunProps({ slow: 1, adjust10: 1, adjust1: 1 });
+      } else {
+        this.nextRoundBuff = buff.type;
+      }
+      this.pendingBuffReward = buff;
+      this.playPhase = 'TRANSITION';
+      this.transitionTimer = 9999;
+      this.modal = 'BUFF_REWARD';
+      this.audio.playReward();
+      this.particles.burstConfetti(W / 2, H * 0.36, 48);
+      return;
+    }
+
+    // 普通轮：短暂庆祝后自动进入下一轮（无尽模式流畅衔接）
     this.playPhase = 'TRANSITION';
     this.transitionTimer = 0.72;
   }
 
+  onAcceptBuffReward() {
+    this.audio.playClick();
+    this.modal = null;
+    this.pendingBuffReward = null;
+    this._prepareRound(this.roundNum + 1);
+  }
+
   openAdPrompt() {
     this.audio.playClick();
+    if (!this.canRefillPropsInRun()) {
+      this.showToast('本局道具补给次数已用完', 2.0);
+      return;
+    }
     this.modal = 'AD_PROMPT';
   }
 
   async onConfirmWatchPropAd() {
+    if (this._watchingAd) return;
+    if (!this.canRefillPropsInRun()) {
+      this.modal = null;
+      this.showToast('本局道具补给次数已用完', 2.0);
+      return;
+    }
+    this._watchingAd = true;
     this.audio.playClick();
     this.modal = null;
-    const res = await this.ads.showRewardedVideo('领取道具大礼包');
-    if (res.completed) {
-      this.storage.addProps(AD_CONFIG.rewardPack);
-      this.audio.playReward();
-      this.platform.vibrate('medium', this.storage.data.vibrateEnabled);
-      this.particles.burstSparkles(this.platform.width / 2, this.platform.height * 0.5, COLORS.starGold, 24);
-      const p = AD_CONFIG.rewardPack;
-      this.showToast(`补给到账！±0.10×${p.adjust10}、±0.01×${p.adjust1}、蜗牛×${p.slow}`, 2.4);
-    } else {
-      this.showToast(res.message || '未完整观看视频，暂未发放道具');
+    try {
+      const res = await this.ads.showRewardedVideo('领取道具大礼包');
+      if (res.completed) {
+        this.propRefillsUsed += 1;
+        this.addRunProps(AD_CONFIG.rewardPack);
+        this.audio.playReward();
+        this.platform.vibrate('medium', this.storage.data.vibrateEnabled);
+        this.particles.burstSparkles(this.platform.width / 2, this.platform.height * 0.5, COLORS.starGold, 24);
+        const p = AD_CONFIG.rewardPack;
+        this.showToast(`补给到账！±0.10×${p.adjust10}、±0.01×${p.adjust1}、蜗牛×${p.slow}`, 2.4);
+      } else {
+        this.showToast(res.message || '未完整观看视频，暂未发放道具');
+      }
+    } finally {
+      this._watchingAd = false;
     }
   }
 
   async onConfirmWatchReviveAd() {
+    if (this._watchingAd) return;
+    this._watchingAd = true;
     this.audio.playClick();
     this.modal = null;
-    const res = await this.ads.showRewardedVideo('复活并保留总分');
-    if (res.completed) {
-      this.revivesUsed += 1;
-      this.audio.playReward();
-      this.platform.vibrate('medium', this.storage.data.vibrateEnabled);
-      // 保留总分，重新生成本轮目标并恢复 READY 状态
-      this._prepareRound(this.roundNum, false);
-      this.particles.burstSparkles(this.platform.width / 2, this.platform.height * 0.42, COLORS.mint, 26);
-      this.showToast(`复活成功！保留 ${this.totalScore} 分继续第 ${this.roundNum} 轮！`, 2.4);
-    } else {
-      this.showToast(res.message || '未完整观看视频，未能复活');
-      this.modal = 'REVIVE';
+    try {
+      const res = await this.ads.showRewardedVideo('复活并保留总分');
+      if (res.completed) {
+        this.revivesUsed += 1;
+        this.audio.playReward();
+        this.platform.vibrate('medium', this.storage.data.vibrateEnabled);
+        // 保留总分与本轮护盾/磁力 Buff，重新生成本轮目标并恢复 READY 状态
+        this._prepareRound(this.roundNum, false, true);
+        this.particles.burstSparkles(this.platform.width / 2, this.platform.height * 0.42, COLORS.mint, 26);
+        this.showToast(`复活成功！保留 ${this.totalScore} 分继续第 ${this.roundNum} 轮！`, 2.4);
+      } else {
+        this.showToast(res.message || '未完整观看视频，未能复活');
+        this.modal = 'REVIVE';
+      }
+    } finally {
+      this._watchingAd = false;
     }
   }
 
@@ -390,18 +611,21 @@ export class TimeTapGame {
   _evaluateCurrentTweak() {
     const diff = this.stoppedCs - this.roundCfg.targetCs;
     const absDiff = Math.abs(diff);
+    const failOverCs = this._getCurrentFailOverCs();
     let stars = 1;
     if (absDiff === JUDGE_CONFIG.perfectCs) {
       stars = 3;
     } else if (absDiff <= JUDGE_CONFIG.star2Cs) {
       stars = 2;
-    } else if (absDiff <= JUDGE_CONFIG.star1Cs) {
+    } else if (absDiff <= failOverCs) {
       stars = 1;
     } else {
       stars = 0;
     }
-    const points = JUDGE_CONFIG.pointsByStars[stars] || 0;
-    return { diff, absDiff, stars, points };
+    const multiplier = this.roundCfg.scoreMultiplier || 1;
+    const basePoints = JUDGE_CONFIG.pointsByStars[stars] || 0;
+    const points = basePoints * multiplier;
+    return { diff, absDiff, stars, basePoints, multiplier, points };
   }
 
   // ==================== 主循环更新 ====================
@@ -415,11 +639,24 @@ export class TimeTapGame {
       this.toast.life = Math.max(0, this.toast.life - dt);
     }
 
+    if (this.milestoneBanner.life > 0) {
+      this.milestoneBanner.life = Math.max(0, this.milestoneBanner.life - dt);
+    }
+
     if (this.ringIntensity > 0) {
       this.ringIntensity = Math.max(0, this.ringIntensity - dt * 0.48);
     }
 
+    if (this.scene === 'GUIDE' && this.guideTab === 'DEMO' && !this.modal) {
+      this.demoShowcase.update(dt, this._demoStageCenter.x, this._demoStageCenter.y);
+      return;
+    }
+
     if (this.scene === 'PLAY' && this.playPhase === 'TRANSITION') {
+      // 黄金轮惊喜 Buff 弹窗开启时暂停倒计时，等待玩家亲手点击收下惊喜
+      if (this.modal === 'BUFF_REWARD') {
+        return;
+      }
       this.transitionTimer -= dt;
       if (this.transitionTimer <= 0) {
         this._prepareRound(this.roundNum + 1);
@@ -429,9 +666,14 @@ export class TimeTapGame {
 
     if (this.scene === 'PLAY' && this.playPhase === 'RUNNING' && !this.ads.simState.active) {
       this.elapsedRealSec += dt;
-      const baseRate = getRoundSpeedRate(this.roundCfg, this.elapsedRealSec);
-      const finalRate = baseRate * (this.slowActive ? JUDGE_CONFIG.slowFactor : 1.0);
+      const baseRate = getRoundSpeedRate(this.roundCfg, this.elapsedRealSec, this.clockCsFloat);
+      const slowMult = this.slowActive ? JUDGE_CONFIG.slowFactor : 1.0;
+      const finalRate = baseRate * slowMult;
       this.currentSpeedRate = baseRate;
+
+      if (this.roundCfg.spinSpeed) {
+        this.spinAngle += this.roundCfg.spinSpeed * slowMult * dt;
+      }
 
       const deltaCs = dt * 100 * finalRate;
       if (this.roundCfg.isReverse) {
@@ -480,6 +722,8 @@ export class TimeTapGame {
       this._renderHome(ctx, W, H);
     } else if (this.scene === 'RANK') {
       this._renderRank(ctx, W, H);
+    } else if (this.scene === 'GUIDE') {
+      this._renderGuide(ctx, W, H);
     } else if (this.scene === 'PLAY') {
       this._renderPlay(ctx, W, H);
     }
@@ -494,12 +738,24 @@ export class TimeTapGame {
       this._renderAdPromptModal(ctx, W, H);
     } else if (this.modal === 'REVIVE') {
       this._renderReviveModal(ctx, W, H);
+    } else if (this.modal === 'BUFF_REWARD') {
+      this._renderBuffRewardModal(ctx, W, H);
     } else if (this.modal === 'GAME_OVER') {
       this._renderGameOverModal(ctx, W, H);
+    } else if (this.modal === 'UPDATE_READY') {
+      this._renderUpdateModal(ctx, W, H);
+    } else if (this._pendingUpdatePrompt && this.scene === 'HOME') {
+      this._pendingUpdatePrompt = false;
+      this.modal = 'UPDATE_READY';
+      this._renderUpdateModal(ctx, W, H);
     }
 
     if (this.ads.simState.active) {
       this._renderSimAdOverlay(ctx, W, H);
+    }
+
+    if (this.milestoneBanner.life > 0) {
+      this._renderMilestoneBanner(ctx, W);
     }
 
     if (this.toast.life > 0) {
@@ -569,10 +825,9 @@ export class TimeTapGame {
     ctx.fillStyle = '#6B5647';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('规则', helpPill.x + helpPill.w / 2, helpPill.y + pillH / 2 + 0.5);
+    ctx.fillText('玩法', helpPill.x + helpPill.w / 2, helpPill.y + pillH / 2 + 0.5);
     this.ui.register('home_help', helpPill, () => {
-      this.audio.playClick();
-      this.modal = 'HELP';
+      this.goGuide('DEMO');
     });
 
     // 非微信环境（电脑浏览器预览）绘制同款「游戏圈」轻胶囊占位；微信真机由原生 wx.createGameClubButton 渲染
@@ -1037,6 +1292,367 @@ export class TimeTapGame {
     this._renderBannerPlaceholder(ctx, W, bottom - 52);
   }
 
+  // ==================== 玩法与实机动画演示图鉴渲染 ====================
+
+  _renderGuide(ctx, W, H) {
+    const top = this.platform.safeTop;
+    const bottom = H - this.platform.safeBottom;
+
+    // 1. 顶部导航栏：返回 + 标题
+    const backRect = { x: 16, y: top, w: 68, h: 36 };
+    drawCandyButton(ctx, backRect, {
+      label: '返回',
+      bg: '#FFFFFF',
+      shadow: '#E5D3BE',
+      textColor: COLORS.textMain,
+      radius: 14,
+      fontSize: 14,
+      pressed: this.ui.isPressed('guide_back')
+    });
+    this.ui.register('guide_back', backRect, () => this.goHome());
+
+    ctx.save();
+    ctx.font = '800 20px -apple-system, "PingFang SC", sans-serif';
+    ctx.fillStyle = COLORS.textMain;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('玩法与演示', W / 2, top + 18);
+    ctx.restore();
+
+    // 2. 双标签切换栏：「动画演示」 | 「基础规则」
+    const segY = top + 46;
+    const segH = 38;
+    const segRect = { x: 18, y: segY, w: W - 36, h: segH };
+    drawCard(ctx, segRect.x, segRect.y, segRect.w, segRect.h, {
+      radius: 19,
+      fill: '#F3E5D3',
+      border: '#E7D4BC',
+      borderWidth: 1.5,
+      shadow: null
+    });
+
+    const tabPad = 3;
+    const tabW = (segRect.w - tabPad * 2) / 2;
+    const tabH = segH - tabPad * 2;
+    const tabs = [
+      { id: 'DEMO', uiId: 'guide_tab_demo', label: '🎬 动画演示' },
+      { id: 'RULES', uiId: 'guide_tab_rules', label: '📖 基础规则' }
+    ];
+
+    tabs.forEach((t, idx) => {
+      const tx = segRect.x + tabPad + idx * tabW;
+      const ty = segRect.y + tabPad;
+      const active = this.guideTab === t.id;
+      if (active) {
+        drawCard(ctx, tx, ty, tabW, tabH, {
+          radius: 16,
+          fill: '#FFFFFF',
+          border: '#F0D5B2',
+          borderWidth: 1.5,
+          shadow: 'rgba(130, 88, 52, 0.08)'
+        });
+      }
+      ctx.save();
+      ctx.font = `${active ? '900' : '700'} 14px -apple-system, "PingFang SC", sans-serif`;
+      ctx.fillStyle = active ? COLORS.coralDark : COLORS.textSub;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(t.label, tx + tabW / 2, ty + tabH / 2 + 0.5);
+      ctx.restore();
+
+      this.ui.register(t.uiId, { x: tx, y: ty, w: tabW, h: tabH }, () => {
+        if (this.guideTab === t.id) return;
+        this.guideTab = t.id;
+        if (t.id === 'DEMO') {
+          this.demoShowcase.replay(this._demoStageCenter.x, this._demoStageCenter.y);
+        } else {
+          this.audio.playClick();
+        }
+      });
+    });
+
+    const contentTop = segY + segH + 10;
+    if (this.guideTab === 'DEMO') {
+      this._renderGuideDemoTab(ctx, W, H, contentTop, bottom);
+    } else {
+      this._renderGuideRulesTab(ctx, W, H, contentTop, bottom);
+    }
+  }
+
+  _renderGuideDemoTab(ctx, W, H, contentTop, bottom) {
+    const item = this.demoShowcase.activeItem;
+    const totalAvail = Math.max(420, bottom - 10 - contentTop);
+    const pickerH = Math.min(248, Math.max(204, Math.floor(totalAvail * 0.41)));
+    const stageH = Math.max(210, totalAvail - pickerH - 10);
+
+    // ==================== 上半区：实机动画演示大舞台 ====================
+    const stageRect = { x: 16, y: contentTop, w: W - 32, h: stageH };
+    drawCard(ctx, stageRect.x, stageRect.y, stageRect.w, stageRect.h, {
+      radius: 22,
+      fill: item.isGolden ? '#FFFDF2' : '#FFFDF9',
+      border: item.isGolden ? COLORS.starGold : '#F0D9BE',
+      borderWidth: 2.5,
+      shadow: 'rgba(130, 88, 52, 0.08)'
+    });
+
+    // 舞台点击重播热区（先注册，顶部按钮后注册优先命中）
+    this.ui.register('demo_stage_tap', stageRect, () => {
+      this.demoShowcase.replay(this._demoStageCenter.x, this._demoStageCenter.y);
+    });
+
+    // 舞台顶栏：左侧目标时刻胶囊 + 右侧「实机演示中 / 再看一遍」按钮
+    const headY = stageRect.y + 12;
+    const targetBadgeText = item.isReverse
+      ? `${item.name} · 倒数 ${formatCs(item.startCs)}→${formatCs(item.targetCs)}`
+      : `${item.name} · 目标 ${formatCs(item.targetCs)}`;
+
+    ctx.save();
+    ctx.font = '800 12px -apple-system, "PingFang SC", sans-serif';
+    const maxBadgeW = stageRect.w - 122;
+    const tbW = Math.min(maxBadgeW, ctx.measureText(targetBadgeText).width + 20);
+    roundRect(ctx, stageRect.x + 12, headY, tbW, 28, 14);
+    ctx.fillStyle = item.solidBg;
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(targetBadgeText, stageRect.x + 22, headY + 14.5, tbW - 16);
+    ctx.restore();
+
+    const replayW = 88;
+    const replayRect = { x: stageRect.x + stageRect.w - 12 - replayW, y: headY, w: replayW, h: 28 };
+    if (this.demoShowcase.phase === 'DONE') {
+      drawCandyButton(ctx, replayRect, {
+        label: '↻ 再看一遍',
+        bg: COLORS.coral,
+        shadow: COLORS.coralDark,
+        radius: 14,
+        fontSize: 12,
+        depth: 2.5,
+        pressed: this.ui.isPressed('demo_replay')
+      });
+      this.ui.register('demo_replay', replayRect, () => {
+        this.demoShowcase.replay(this._demoStageCenter.x, this._demoStageCenter.y);
+      });
+    } else {
+      ctx.save();
+      roundRect(ctx, replayRect.x, replayRect.y, replayRect.w, replayRect.h, 14);
+      ctx.fillStyle = '#FFF0DA';
+      ctx.fill();
+      ctx.font = '800 11.5px -apple-system, "PingFang SC", sans-serif';
+      ctx.fillStyle = '#C96A00';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('● 演示中…', replayRect.x + replayRect.w / 2, replayRect.y + 14.5);
+      ctx.restore();
+    }
+
+    // 舞台中央：真实闹钟渲染 + 演示彩带粒子（预留倒立/360° 旋转时的上下安全余量）
+    const captionH = 42;
+    const clockAreaTop = headY + 34;
+    const clockAreaBottom = stageRect.y + stageRect.h - captionH - 12;
+    const clockAreaH = Math.max(118, clockAreaBottom - clockAreaTop);
+    const clockR = Math.min(stageRect.w * 0.22, clockAreaH * 0.33, 68);
+    const clockCy = clockAreaTop + clockAreaH * 0.50;
+    this._demoStageCenter = { x: W / 2, y: clockCy };
+
+    drawCartoonAlarmClock(ctx, this.demoShowcase.getClockRenderOptions(W / 2, clockCy, clockR, this.animTime));
+    this.demoParticles.render(ctx);
+
+    // 舞台底部实时解说条（随机关触发与高光定格动态切换文案）
+    const capRect = { x: stageRect.x + 12, y: stageRect.y + stageRect.h - captionH - 8, w: stageRect.w - 24, h: captionH };
+    const isDone = this.demoShowcase.phase === 'DONE';
+    drawCard(ctx, capRect.x, capRect.y, capRect.w, capRect.h, {
+      radius: 13,
+      fill: isDone ? '#FFF5D6' : '#FFF7EC',
+      border: isDone ? COLORS.starGold : '#F2DFC6',
+      borderWidth: 1.5,
+      shadow: null
+    });
+
+    ctx.save();
+    ctx.font = `${isDone ? '800' : '700'} 12px -apple-system, "PingFang SC", sans-serif`;
+    ctx.fillStyle = isDone ? '#8C4E00' : COLORS.textMain;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(this.demoShowcase.caption, W / 2, capRect.y + capRect.h / 2 + 0.5, capRect.w - 18);
+    ctx.restore();
+
+    // ==================== 下半区：分类芯片 + 一屏直选玩法卡片 ====================
+    const pickerTop = stageRect.y + stageRect.h + 10;
+    const catH = 30;
+    const catGap = 10;
+    const catW = (W - 32 - catGap) / 2;
+
+    DEMO_CATEGORIES.forEach((cat, idx) => {
+      const cx = 16 + idx * (catW + catGap);
+      const selected = this.demoShowcase.category === cat.id;
+      const rect = { x: cx, y: pickerTop, w: catW, h: catH };
+      drawCard(ctx, rect.x, rect.y, rect.w, rect.h, {
+        radius: 15,
+        fill: selected ? COLORS.textMain : '#FFFFFF',
+        border: selected ? COLORS.textMain : '#EAD7C0',
+        borderWidth: 1.5,
+        shadow: null
+      });
+      ctx.save();
+      ctx.font = '800 12.5px -apple-system, "PingFang SC", sans-serif';
+      ctx.fillStyle = selected ? '#FFE066' : COLORS.textSub;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(cat.label, rect.x + rect.w / 2, rect.y + rect.h / 2 + 0.5);
+      ctx.restore();
+
+      this.ui.register(`demo_cat_${cat.id}`, rect, () => {
+        if (this.demoShowcase.category === cat.id) return;
+        this.demoShowcase.setCategory(cat.id, this._demoStageCenter.x, this._demoStageCenter.y);
+      });
+    });
+
+    // 玩法卡片网格（趣味怪招 2×4 / 翻倍与 Buff 2×2，一屏完整展示无需滚动）
+    const items = this.demoShowcase.getItemsForCategory();
+    const gridTop = pickerTop + catH + 8;
+    const gridAvailH = Math.max(120, bottom - 10 - gridTop);
+    const cols = 2;
+    const rows = Math.ceil(items.length / cols);
+    const colGap = 10;
+    const rowGap = rows > 2 ? 7 : 10;
+    const cardW = (W - 32 - colGap) / cols;
+    const cardH = Math.max(30, Math.min(rows > 2 ? 44 : 74, Math.floor((gridAvailH - rowGap * (rows - 1)) / rows)));
+
+    items.forEach((it, idx) => {
+      const col = idx % cols;
+      const row = Math.floor(idx / cols);
+      const bx = 16 + col * (cardW + colGap);
+      const by = gridTop + row * (cardH + rowGap);
+      const isSelected = it.id === item.id;
+      const btnId = `demo_item_${it.id}`;
+      const pressed = this.ui.isPressed(btnId);
+      const dy = pressed ? 1.5 : 0;
+
+      ctx.save();
+      // 立体轻底影
+      if (!pressed) {
+        roundRect(ctx, bx, by + 2.5, cardW, cardH, 14);
+        ctx.fillStyle = isSelected ? it.solidDark : 'rgba(130, 88, 52, 0.1)';
+        ctx.fill();
+      }
+      roundRect(ctx, bx, by + dy, cardW, cardH, 14);
+      ctx.fillStyle = isSelected ? it.solidBg : '#FFFFFF';
+      ctx.fill();
+      ctx.lineWidth = isSelected ? 2 : 1.3;
+      ctx.strokeStyle = isSelected ? it.solidDark : '#EEDCC7';
+      ctx.stroke();
+
+      // 左侧矢量图标圆徽章
+      const iconR = rows > 2 ? 13 : 16;
+      const iconCx = bx + 10 + iconR;
+      const iconCy = by + dy + cardH / 2;
+      ctx.beginPath();
+      ctx.arc(iconCx, iconCy, iconR, 0, Math.PI * 2);
+      ctx.fillStyle = isSelected ? '#FFFFFF' : '#FFF4E6';
+      ctx.fill();
+      drawGimmickIcon(ctx, it.iconType, iconCx, iconCy, rows > 2 ? 9.5 : 11.5);
+
+      // 右侧名称（及双行卡片简述）
+      const textX = iconCx + iconR + 8;
+      const textMaxW = bx + cardW - textX - 8;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      if (rows > 2) {
+        ctx.font = '800 13.5px -apple-system, "PingFang SC", sans-serif';
+        ctx.fillStyle = isSelected ? '#FFFFFF' : COLORS.textMain;
+        ctx.fillText(it.name, textX, iconCy + 0.5, textMaxW);
+      } else {
+        ctx.font = '900 14.5px -apple-system, "PingFang SC", sans-serif';
+        ctx.fillStyle = isSelected ? '#FFFFFF' : COLORS.textMain;
+        ctx.fillText(it.name, textX, iconCy - 9, textMaxW);
+        ctx.font = '600 11px -apple-system, "PingFang SC", sans-serif';
+        ctx.fillStyle = isSelected ? 'rgba(255, 255, 255, 0.92)' : COLORS.textSub;
+        ctx.fillText(it.shortDesc, textX, iconCy + 11, textMaxW);
+      }
+      ctx.restore();
+
+      this.ui.register(btnId, { x: bx, y: by, w: cardW, h: cardH }, () => {
+        this.demoShowcase.selectDemo(it.id, this._demoStageCenter.x, this._demoStageCenter.y);
+      });
+    });
+  }
+
+  _renderGuideRulesTab(ctx, W, H, contentTop, bottom) {
+    const adReady = this.ads.isRealRewardedEnabled();
+    const rules = [
+      '1. 无总关卡上限！看准目标时刻点「开始计时」再点「停！」，每轮不可重玩。',
+      '2. 拉开分差计分：0.00秒 = +100分，≤ 0.10秒 = +50分，≤ 0.50秒 = +10分；连续 ≤ 0.10秒 额外叠加连击暴击加分（+20 ~ +50分）！',
+      adReady
+        ? '3. 停表瞬间超差即淘汰结算总分（每局有 1 次看视频复活机会，保留总分继续冲）。'
+        : '3. 停表瞬间超差即淘汰结算总分（每局赠送 1 次免费复活机会，保留总分继续冲）。',
+      adReady
+        ? '4. 每局开局重置初始道具，容错内可用 ±0.10 / ±0.01 微调凑满分（每局额外有 1 次看视频补道具机会）。'
+        : '4. 每局开局重置初始道具，容错内可用 ±0.10 / ±0.01 微调凑满分（每局额外有 1 次免费补道具机会）。',
+      '5. 数字全程零遮挡！每 3 轮触发「🌟 黄金翻倍轮」得分 ×2 并抽惊喜 Buff（护盾 ±0.70秒 / 磁力自动吸进 0.00 / 闹钟送道具），更有临门突袭、倒立、360° 慢旋、戏精假动作等趣味怪招！'
+    ];
+
+    const btnH = 50;
+    const cardH = Math.max(320, bottom - btnH - 26 - contentTop);
+    const cardRect = { x: 18, y: contentTop, w: W - 36, h: cardH };
+    drawCard(ctx, cardRect.x, cardRect.y, cardRect.w, cardRect.h, {
+      radius: 22,
+      fill: '#FFFDF8',
+      border: '#F2D8B6',
+      borderWidth: 2
+    });
+
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '900 18px -apple-system, "PingFang SC", sans-serif';
+    ctx.fillStyle = COLORS.coralDark;
+    ctx.fillText('《停准这一秒》无尽积分规则', W / 2, cardRect.y + 30);
+
+    ctx.textAlign = 'left';
+    ctx.font = '600 13.5px -apple-system, "PingFang SC", sans-serif';
+    ctx.fillStyle = COLORS.textMain;
+    let y = cardRect.y + 64;
+    rules.forEach((line) => {
+      y = drawWrappedText(ctx, line, cardRect.x + 20, y, cardRect.w - 40, 20) + 26;
+    });
+    ctx.restore();
+
+    const btnY = cardRect.y + cardRect.h + 14;
+    const gap = 12;
+    const halfW = (W - 36 - gap) / 2;
+
+    const toDemoRect = { x: 18, y: btnY, w: halfW, h: btnH };
+    drawCandyButton(ctx, toDemoRect, {
+      label: '🎬 看动画演示',
+      bg: COLORS.sun,
+      shadow: COLORS.sunDark,
+      textColor: '#4A2B00',
+      radius: 16,
+      fontSize: 15.5,
+      pressed: this.ui.isPressed('rules_to_demo')
+    });
+    this.ui.register('rules_to_demo', toDemoRect, () => {
+      this.guideTab = 'DEMO';
+      this.demoShowcase.replay(this._demoStageCenter.x, this._demoStageCenter.y);
+    });
+
+    const playRect = { x: 18 + halfW + gap, y: btnY, w: halfW, h: btnH };
+    drawCandyButton(ctx, playRect, {
+      label: '开始挑战',
+      bg: COLORS.coral,
+      shadow: COLORS.coralDark,
+      radius: 16,
+      fontSize: 16,
+      pressed: this.ui.isPressed('rules_start')
+    });
+    this.ui.register('rules_start', playRect, () => {
+      this.audio.playClick();
+      this.startNewRun(1);
+    });
+  }
+
   // ==================== 无尽游玩界面渲染 ====================
 
   _renderPlay(ctx, W, H) {
@@ -1092,8 +1708,13 @@ export class TimeTapGame {
     ctx.fillText(`第 ${this.roundNum} 轮`, centerX, top + 11, centerAvailW);
 
     ctx.font = '700 11px -apple-system, "PingFang SC", sans-serif';
-    ctx.fillStyle = tier.shellDark;
-    ctx.fillText(`${tier.name} · 最高 ${this.storage.data.bestScore} 分`, centerX, top + 29, centerAvailW);
+    if (this.comboStreak >= 2) {
+      ctx.fillStyle = '#D95300';
+      ctx.fillText(`🔥 ${this.comboStreak}连击暴击中 · ${tier.name}`, centerX, top + 29, centerAvailW);
+    } else {
+      ctx.fillStyle = tier.shellDark;
+      ctx.fillText(`${tier.name} · 最高 ${this.storage.data.bestScore} 分`, centerX, top + 29, centerAvailW);
+    }
     ctx.restore();
 
     // 2. 方案 A · 高对比度实心撞色「目标时刻」大看板
@@ -1144,6 +1765,11 @@ export class TimeTapGame {
     }
 
     const displayCs = this.playPhase === 'RUNNING' ? Math.round(this.clockCsFloat) : this.stoppedCs;
+    const baseRotation = (this.playPhase === 'READY' || this.playPhase === 'RUNNING')
+      ? (this.roundCfg.isUpsideDown ? Math.PI : (this.playPhase === 'RUNNING' ? this.spinAngle : 0))
+      : 0;
+    const ambushActive = this._isAmbushTriggered();
+    const fakeoutStyle = this._getFakeoutStyle();
 
     drawCartoonAlarmClock(ctx, {
       cx: W / 2,
@@ -1160,8 +1786,17 @@ export class TimeTapGame {
       wobbleX,
       wobbleY,
       wobbleAngle,
+      baseRotation,
       speedRate: this.playPhase === 'RUNNING' ? this.currentSpeedRate : 1.0,
       slowActive: this.slowActive,
+      isGolden: Boolean(this.roundCfg.isGolden),
+      shieldActive: this.activeBuff === 'shield',
+      magnetActive: this.activeBuff === 'magnet',
+      fakeoutStyle,
+      ambushActive,
+      isUpsideDown: Boolean(this.roundCfg.isUpsideDown && (this.playPhase === 'READY' || this.playPhase === 'RUNNING')),
+      isSpinning: Boolean(this.roundCfg.spinSpeed && this.playPhase === 'RUNNING'),
+      comboStreak: this.comboStreak,
       animTime: this.animTime
     });
 
@@ -1204,36 +1839,66 @@ export class TimeTapGame {
     ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
     ctx.fill();
 
+    // 先测右侧超大目标数字宽度，确保左侧标签与三档胶囊在任何窄屏下都不会与大数字重叠
+    const targetText = formatCs(this.roundCfg.targetCs);
+    ctx.font = '900 42px "DIN Alternate", "Avenir Next", monospace';
+    const targetNumW = ctx.measureText(targetText).width;
+    const leftAvailW = Math.max(150, w - 14 - targetNumW - 10 - 14);
+
     // 左上角半透明胶囊标签
-    const tagText = this.roundCfg.isReverse ? `目标时刻 · 从 ${formatCs(this.roundCfg.startCs)} 倒数` : '本轮目标时刻';
+    let tagText = '本轮目标时刻';
+    if (this.roundCfg.isGolden && this.roundCfg.isReverse) {
+      tagText = `🌟 翻倍轮 · 从 ${formatCs(this.roundCfg.startCs)} 倒数`;
+    } else if (this.roundCfg.isGolden) {
+      tagText = '🌟 黄金翻倍轮 · 得分 ×2';
+    } else if (this.roundCfg.isReverse) {
+      tagText = `目标时刻 · 从 ${formatCs(this.roundCfg.startCs)} 倒数`;
+    }
     ctx.font = '800 12px -apple-system, "PingFang SC", sans-serif';
-    const tagW = ctx.measureText(tagText).width + 18;
+    const tagW = Math.min(leftAvailW, ctx.measureText(tagText).width + 18);
     roundRect(ctx, x + 14, y + 11, tagW, 22, 11);
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
+    ctx.fillStyle = this.roundCfg.isGolden ? 'rgba(255, 250, 220, 0.32)' : 'rgba(255, 255, 255, 0.22)';
     ctx.fill();
     ctx.fillStyle = '#FFFFFF';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText(tagText, x + 23, y + 22.5);
+    ctx.fillText(tagText, x + 23, y + 22.5, Math.max(40, tagW - 16));
 
-    // 左下角 100 / 50 / 10 三档高亮得分小胶囊
+    // 左下角三档高亮得分小胶囊（黄金翻倍轮自动展示 ×2 分值，护盾激活时展示 ±0.70；窄屏自动缩放防碰边）
+    const mult = this.roundCfg.scoreMultiplier || 1;
+    const limitLabel = this.activeBuff === 'shield' ? '0.70' : '0.50';
     const pills = [
-      { text: '0.00=+100', bg: '#FFD54F', fg: '#4A2B00' },
-      { text: '≤0.10=+50', bg: 'rgba(255,255,255,0.24)', fg: '#FFFFFF' },
-      { text: '≤0.50=+10', bg: 'rgba(255,255,255,0.16)', fg: '#FFF6EA' }
+      { text: `0.00=+${100 * mult}`, bg: '#FFD54F', fg: '#4A2B00' },
+      { text: `≤0.10=+${50 * mult}`, bg: 'rgba(255,255,255,0.24)', fg: '#FFFFFF' },
+      { text: `≤${limitLabel}=+${10 * mult}`, bg: this.activeBuff === 'shield' ? 'rgba(60, 198, 178, 0.85)' : 'rgba(255,255,255,0.16)', fg: '#FFFDF8' }
     ];
+    let pillFont = 10.5;
+    let pillPad = 11;
+    let pillGap = 5;
+    ctx.font = `800 ${pillFont}px -apple-system, "PingFang SC", sans-serif`;
+    let widths = pills.map((p) => ctx.measureText(p.text).width + pillPad);
+    let totalPillsW = widths.reduce((a, b) => a + b, 0) + pillGap * (pills.length - 1);
+    if (totalPillsW > leftAvailW) {
+      pillFont = 9.5;
+      pillPad = 7;
+      pillGap = 4;
+      ctx.font = `800 ${pillFont}px -apple-system, "PingFang SC", sans-serif`;
+      widths = pills.map((p) => ctx.measureText(p.text).width + pillPad);
+      totalPillsW = widths.reduce((a, b) => a + b, 0) + pillGap * (pills.length - 1);
+    }
+    const scaleRatio = totalPillsW > leftAvailW ? (leftAvailW / totalPillsW) : 1;
+
     let px = x + 14;
     const py = y + 43;
-    ctx.font = '800 10.5px -apple-system, "PingFang SC", sans-serif';
-    pills.forEach((p) => {
-      const pw = ctx.measureText(p.text).width + 11;
+    pills.forEach((p, idx) => {
+      const pw = Math.floor(widths[idx] * scaleRatio);
       roundRect(ctx, px, py, pw, 20, 7);
       ctx.fillStyle = p.bg;
       ctx.fill();
       ctx.fillStyle = p.fg;
       ctx.textAlign = 'center';
-      ctx.fillText(p.text, px + pw / 2, py + 10.5);
-      px += pw + 5;
+      ctx.fillText(p.text, px + pw / 2, py + 10.5, Math.max(20, pw - 4));
+      px += pw + pillGap;
     });
 
     // 右侧 42px 超大白色高亮目标数字
@@ -1241,9 +1906,9 @@ export class TimeTapGame {
     ctx.textBaseline = 'middle';
     ctx.font = '900 42px "DIN Alternate", "Avenir Next", monospace';
     ctx.fillStyle = 'rgba(0, 0, 0, 0.2)';
-    ctx.fillText(formatCs(this.roundCfg.targetCs), x + w - 14, y + h / 2 + 4);
+    ctx.fillText(targetText, x + w - 14, y + h / 2 + 4);
     ctx.fillStyle = '#FFFFFF';
-    ctx.fillText(formatCs(this.roundCfg.targetCs), x + w - 14, y + h / 2 + 1);
+    ctx.fillText(targetText, x + w - 14, y + h / 2 + 1);
 
     ctx.restore();
   }
@@ -1329,7 +1994,7 @@ export class TimeTapGame {
       ctx.textBaseline = 'middle';
       ctx.font = '900 16px -apple-system, "PingFang SC", sans-serif';
       ctx.fillStyle = '#FFFFFF';
-      ctx.fillText(g.label, bx + 44, iconCy + 0.5);
+      ctx.fillText(g.label, bx + 44, iconCy + 0.5, badgeW - 50);
 
       // 右侧深棕粗体醒目提示
       ctx.font = '800 12px -apple-system, "PingFang SC", sans-serif';
@@ -1374,7 +2039,8 @@ export class TimeTapGame {
         ctx.font = `900 ${isThree ? 13 : 15}px -apple-system, "PingFang SC", sans-serif`;
         ctx.fillStyle = '#FFFFFF';
         const text = isThree ? (g.shortLabel || g.label) : g.label;
-        ctx.fillText(text, iconCx + iconR + 6, iconCy + 0.5);
+        const textStartX = iconCx + iconR + 6;
+        ctx.fillText(text, textStartX, iconCy + 0.5, Math.max(30, ix + itemW - textStartX - 6));
       });
     }
 
@@ -1404,26 +2070,40 @@ export class TimeTapGame {
     const pad = 22;
     const btnW = W - pad * 2;
 
-    const slowCount = this.storage.getPropCount('slow');
+    const slowCount = this.getRunPropCount('slow');
+    const canRefill = this.canRefillPropsInRun();
     const adReady = this.ads.isRealRewardedEnabled();
-    const slowRect = { x: pad, y: yTop + 4, w: btnW, h: 48 };
+    const slowEmptyAndExhausted = !this.slowActive && slowCount <= 0 && !canRefill;
+    const slowW = Math.min(this.slowActive ? 216 : 196, btnW - 44);
+    const slowH = 36;
+    const slowRect = { x: (W - slowW) / 2, y: yTop + 14, w: slowW, h: slowH };
     drawCandyButton(ctx, slowRect, {
-      label: this.slowActive ? '蜗牛慢放已开启（本轮 0.5x 慢速）' : '使用「蜗牛慢放」0.5x',
-      bg: this.slowActive ? COLORS.sky : '#FFFFFF',
+      label: this.slowActive ? '蜗牛慢放已开启 · 0.5x' : '蜗牛慢放 0.5x',
+      bg: this.slowActive ? COLORS.sky : (slowEmptyAndExhausted ? '#EFE7DE' : '#FFFFFF'),
       shadow: this.slowActive ? COLORS.skyDark : '#DFCBB4',
-      textColor: this.slowActive ? '#FFFFFF' : COLORS.skyDark,
-      radius: 16,
-      fontSize: 15,
+      textColor: this.slowActive ? '#FFFFFF' : (slowEmptyAndExhausted ? '#9E8E80' : COLORS.skyDark),
+      radius: 18,
+      fontSize: 13.5,
+      depth: 3,
       pressed: this.ui.isPressed('prop_slow'),
-      badge: this.slowActive ? '生效中' : (slowCount > 0 ? `×${slowCount}` : (adReady ? '视频' : '补给')),
-      badgeBg: this.slowActive ? COLORS.mintDark : (slowCount > 0 ? COLORS.skyDark : COLORS.peach)
+      badge: this.slowActive
+        ? '生效中'
+        : (slowCount > 0 ? `×${slowCount}` : (canRefill ? (adReady ? '视频' : '补给') : '已用完')),
+      badgeBg: this.slowActive
+        ? COLORS.mintDark
+        : (slowCount > 0 ? COLORS.skyDark : (canRefill ? COLORS.peach : '#9E8E80'))
     });
     this.ui.register('prop_slow', slowRect, () => this.onToggleSlowProp());
 
     const startRect = { x: pad, y: yTop + 68, w: btnW, h: 66 };
+    const startSubLabel = this.activeBuff === 'shield'
+      ? '🛡️ 护盾生效中！本轮容错放宽到 ±0.70 秒！'
+      : this.activeBuff === 'magnet'
+        ? '🧲 磁力吸盘生效中！停进 ±0.05 秒自动吸满！'
+        : (this.roundCfg.isGolden ? '🌟 黄金翻倍轮！本轮得分 ×2 + 通关抽惊喜 Buff！' : '每轮仅 1 次机会 · 超过 0.50 秒即淘汰！');
     drawCandyButton(ctx, startRect, {
       label: '开始计时',
-      subLabel: '每轮仅 1 次机会 · 超过 0.50 秒即淘汰！',
+      subLabel: startSubLabel,
       bg: COLORS.mint,
       shadow: COLORS.mintDark,
       radius: 22,
@@ -1441,14 +2121,19 @@ export class TimeTapGame {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.font = '700 14px -apple-system, "PingFang SC", sans-serif';
-    ctx.fillStyle = this.roundCfg.tier.shellDark;
-    ctx.fillText(`盯紧目标 ${formatCs(this.roundCfg.targetCs)}，按下瞬间锁定时间！`, W / 2, yTop + 26);
+    ctx.fillStyle = this.activeBuff === 'shield' ? COLORS.mintDark : this.roundCfg.tier.shellDark;
+    const runHint = this.activeBuff === 'shield'
+      ? `🛡️ 护盾护体中 · 盯紧目标 ${formatCs(this.roundCfg.targetCs)}！`
+      : this.activeBuff === 'magnet'
+        ? `🧲 磁力吸盘就绪 · 停进 ±0.05 秒直接吸进 0.00！`
+        : `盯紧目标 ${formatCs(this.roundCfg.targetCs)}，按下瞬间锁定时间！`;
+    ctx.fillText(runHint, W / 2, yTop + 26);
     ctx.restore();
 
     const stopRect = { x: pad, y: yTop + 50, w: btnW, h: 82 };
     drawCandyButton(ctx, stopRect, {
       label: '停 ！',
-      subLabel: '控制在 ±0.50 秒以内即可得分晋级',
+      subLabel: this.activeBuff === 'shield' ? '护盾加持：控制在 ±0.70 秒以内即可得分晋级' : '控制在 ±0.50 秒以内即可得分晋级',
       bg: COLORS.coral,
       shadow: COLORS.coralDark,
       radius: 24,
@@ -1462,6 +2147,7 @@ export class TimeTapGame {
     const pad = 16;
     const innerW = W - pad * 2;
     const ev = this._evaluateCurrentTweak();
+    const maxPts = 100 * ev.multiplier;
 
     // 1. 当前误差与预计得分条
     const infoRect = { x: pad, y: yTop, w: innerW, h: 46 };
@@ -1474,12 +2160,13 @@ export class TimeTapGame {
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     ctx.font = '800 13.5px -apple-system, "PingFang SC", sans-serif';
+    const infoMaxW = Math.max(120, infoRect.w - 88);
     if (ev.stars === 3) {
       ctx.fillStyle = COLORS.sunDark;
-      ctx.fillText('🎯 完美 0.00秒 · 拿满 +100 分！', infoRect.x + 12, infoRect.y + 23);
+      ctx.fillText(`🎯 完美 0.00秒 · 拿满 +${ev.points} 分！`, infoRect.x + 12, infoRect.y + 23, infoMaxW);
     } else {
       ctx.fillStyle = ev.stars === 2 ? COLORS.mintDark : COLORS.coralDark;
-      ctx.fillText(`误差 ${formatDiffCs(ev.diff)} · +${ev.points} 分（可调至100分）`, infoRect.x + 12, infoRect.y + 23);
+      ctx.fillText(`误差 ${formatDiffCs(ev.diff)} · +${ev.points} 分（可调至${maxPts}分）`, infoRect.x + 12, infoRect.y + 23, infoMaxW);
     }
     drawStarsRow(ctx, infoRect.x + infoRect.w - 42, infoRect.y + 23, ev.stars, 8.5, 19);
 
@@ -1487,8 +2174,9 @@ export class TimeTapGame {
     const gap = 8;
     const btnW = (innerW - gap * 3) / 4;
     const tweakY = yTop + 58;
-    const c10 = this.storage.getPropCount('adjust10');
-    const c1 = this.storage.getPropCount('adjust1');
+    const c10 = this.getRunPropCount('adjust10');
+    const c1 = this.getRunPropCount('adjust1');
+    const canRefill = this.canRefillPropsInRun();
 
     const tweaks = [
       { id: 'tw_m10', label: '-0.10', key: 'adjust10', delta: -10, count: c10, bg: COLORS.sky, sh: COLORS.skyDark },
@@ -1501,32 +2189,35 @@ export class TimeTapGame {
     tweaks.forEach((t, idx) => {
       const rect = { x: pad + idx * (btnW + gap), y: tweakY, w: btnW, h: 52 };
       const needRefill = t.count <= 0;
+      const exhausted = needRefill && !canRefill;
       drawCandyButton(ctx, rect, {
         label: t.label,
         subLabel: '秒',
-        bg: t.bg,
-        shadow: t.sh,
+        bg: exhausted ? '#D8CCC0' : t.bg,
+        shadow: exhausted ? '#BFB2A5' : t.sh,
+        textColor: exhausted ? '#8E8074' : '#FFFFFF',
         radius: 14,
         fontSize: 16,
         pressed: this.ui.isPressed(t.id),
-        badge: needRefill ? (adReady ? '视频' : '补给') : `×${t.count}`,
-        badgeBg: needRefill ? COLORS.peach : '#4A3425'
+        badge: needRefill ? (canRefill ? (adReady ? '视频' : '补给') : '已用完') : `×${t.count}`,
+        badgeBg: needRefill ? (canRefill ? COLORS.peach : '#9E8E80') : '#4A3425'
       });
       this.ui.register(t.id, rect, () => this.onUseTweakProp(t.key, t.delta));
     });
 
-    // 3. 确认得分进入下一轮（无重玩按钮！）
+    // 3. 确认得分进入下一轮（无重玩按钮！黄金轮通关后自动进入抽惊喜 Buff 环节）
     const submitRect = { x: pad, y: yTop + 126, w: innerW, h: 58 };
     const isPerfect = ev.stars === 3;
+    const submitLabel = this.roundCfg.isGolden
+      ? (isPerfect ? `🌟 拿下 +${ev.points} 分 · 抽黄金惊喜 Buff！` : `🌟 确认 +${ev.points} 分 · 抽黄金惊喜 Buff！`)
+      : (isPerfect ? `拿下 +${ev.points} 分 · 进入第 ${this.roundNum + 1} 轮！` : `确认 +${ev.points} 分 · 进入第 ${this.roundNum + 1} 轮`);
     drawCandyButton(ctx, submitRect, {
-      label: isPerfect
-        ? `拿下 +100 分 · 进入第 ${this.roundNum + 1} 轮！`
-        : `确认 +${ev.points} 分 · 进入第 ${this.roundNum + 1} 轮`,
-      bg: isPerfect ? COLORS.sun : COLORS.mint,
-      shadow: isPerfect ? COLORS.sunDark : COLORS.mintDark,
-      textColor: isPerfect ? COLORS.textMain : '#FFFFFF',
+      label: submitLabel,
+      bg: (isPerfect || this.roundCfg.isGolden) ? COLORS.sun : COLORS.mint,
+      shadow: (isPerfect || this.roundCfg.isGolden) ? COLORS.sunDark : COLORS.mintDark,
+      textColor: (isPerfect || this.roundCfg.isGolden) ? COLORS.textMain : '#FFFFFF',
       radius: 18,
-      fontSize: 18,
+      fontSize: 17.5,
       pressed: this.ui.isPressed('btn_confirm')
     });
     this.ui.register('btn_confirm', submitRect, () => this.onConfirmScore());
@@ -1553,7 +2244,7 @@ export class TimeTapGame {
   _renderHelpModal(ctx, W, H) {
     this._drawModalBackdrop(ctx, W, H);
     const cw = Math.min(340, W - 36);
-    const ch = 424;
+    const ch = 448;
     const cx = (W - cw) / 2;
     const cy = (H - ch) / 2;
 
@@ -1568,12 +2259,14 @@ export class TimeTapGame {
     const adReady = this.ads.isRealRewardedEnabled();
     const rules = [
       '1. 无总关卡上限！看准目标时刻点「开始」再点「停！」，每轮不可重玩。',
-      '2. 拉开分差计分：0.00秒 = 3星(+100分)，≤ 0.10秒 = 2星(+50分)，≤ 0.50秒 = 1星(+10分)。',
+      '2. 拉开分差计分：0.00秒 = +100分，≤ 0.10秒 = +50分，≤ 0.50秒 = +10分；连续 ≤ 0.10秒 额外叠加连击暴击加分！',
       adReady
-        ? '3. 停表瞬间误差超过 0.50秒 即淘汰结算总分（每局有 1 次看视频复活机会）。'
-        : '3. 停表瞬间误差超过 0.50秒 即淘汰结算总分（每局赠送 1 次免费复活机会）。',
-      '4. 误差在 0.50秒 以内时，可用 ±0.10秒 和 ±0.01秒 道具把低分调成 +100分满分！',
-      '5. 数字全程零遮挡，轮数越高越烧脑：倒计时反走、突然加速/减速、忽快忽慢、蹦迪摇摆甚至多重叠加！'
+        ? '3. 停表瞬间超差即淘汰结算总分（每局有 1 次看视频复活机会）。'
+        : '3. 停表瞬间超差即淘汰结算总分（每局赠送 1 次免费复活机会）。',
+      adReady
+        ? '4. 每局重置初始道具，容错内可用微调道具凑满分（每局额外有 1 次看视频补道具机会）。'
+        : '4. 每局重置初始道具，容错内可用微调道具凑满分（每局额外有 1 次免费补道具机会）。',
+      '5. 数字全程零遮挡！每 3 轮触发「🌟 黄金翻倍轮」得分 ×2 并抽惊喜 Buff（护盾/磁力/送道具），更有临门突袭、倒立、360° 慢旋、戏精假动作等趣味怪招！'
     ];
 
     ctx.textAlign = 'left';
@@ -1751,8 +2444,8 @@ export class TimeTapGame {
     const adReady = this.ads.isRealRewardedEnabled();
     ctx.font = '600 14px -apple-system, "PingFang SC", sans-serif';
     ctx.fillStyle = COLORS.textSub;
-    ctx.fillText(adReady ? '当前道具用完啦！免费看一段小视频' : '当前道具用完啦！', W / 2, cy + 72);
-    ctx.fillText('即可一次性领取跨局道具大礼包：', W / 2, cy + 94);
+    ctx.fillText(adReady ? '当前道具用完啦！本局限 1 次看小视频' : '当前道具用完啦！本局限领 1 次', W / 2, cy + 72);
+    ctx.fillText('即可一次性领取本局道具大礼包：', W / 2, cy + 94);
 
     const pack = AD_CONFIG.rewardPack;
     const boxRect = { x: cx + 22, y: cy + 116, w: cw - 44, h: 66 };
@@ -1802,13 +2495,15 @@ export class TimeTapGame {
 
     drawCard(ctx, cx, cy, cw, ch, { radius: 26, fill: '#FFFDF8', border: COLORS.coral, borderWidth: 3 });
 
+    const f = this.failInfo;
+    const limitStr = f && f.failOverCs === JUDGE_CONFIG.shieldFailOverCs ? '0.70' : '0.50';
+
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.font = '900 23px -apple-system, "PingFang SC", sans-serif';
     ctx.fillStyle = COLORS.coralDark;
-    ctx.fillText('哎呀！超过 0.50 秒啦', W / 2, cy + 40);
+    ctx.fillText(`哎呀！超过 ${limitStr} 秒啦`, W / 2, cy + 40);
 
-    const f = this.failInfo;
     const statRect = { x: cx + 22, y: cy + 68, w: cw - 44, h: 84 };
     drawCard(ctx, statRect.x, statRect.y, statRect.w, statRect.h, {
       radius: 16,
@@ -1850,6 +2545,98 @@ export class TimeTapGame {
       pressed: this.ui.isPressed('revive_end')
     });
     this.ui.register('revive_end', endRect, () => this.onDeclineRevive());
+  }
+
+  _renderBuffRewardModal(ctx, W, H) {
+    const buff = this.pendingBuffReward;
+    if (!buff) return;
+    this._drawModalBackdrop(ctx, W, H);
+    const cw = Math.min(338, W - 36);
+    const ch = 336;
+    const cx = (W - cw) / 2;
+    const cy = (H - ch) / 2;
+
+    drawCard(ctx, cx, cy, cw, ch, {
+      radius: 26,
+      fill: '#FFFDF5',
+      border: COLORS.starGold,
+      borderWidth: 3.5,
+      shadow: 'rgba(130, 88, 22, 0.28)'
+    });
+
+    // 顶部暖金祝贺丝带胶囊
+    const ribbonW = 196;
+    const ribbonH = 28;
+    const rx = W / 2 - ribbonW / 2;
+    const ry = cy - 14;
+    roundRect(ctx, rx, ry, ribbonW, ribbonH, 14);
+    ctx.fillStyle = '#FFB800';
+    ctx.fill();
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = '#FFFDF5';
+    ctx.stroke();
+
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '900 13px -apple-system, "PingFang SC", sans-serif';
+    ctx.fillStyle = '#523000';
+    ctx.fillText('🌟 黄金翻倍轮 · 惊喜 Buff', W / 2, ry + ribbonH / 2 + 0.5);
+
+    // Buff 彩色圆徽章标签
+    const tagBg = buff.type === 'shield' ? '#E0F7F4' : (buff.type === 'magnet' ? '#FFF1DC' : '#FFEAF0');
+    const tagBorder = buff.type === 'shield' ? COLORS.mint : (buff.type === 'magnet' ? '#FF9E44' : COLORS.coral);
+    const tagFg = buff.type === 'shield' ? COLORS.mintDark : (buff.type === 'magnet' ? '#C96A00' : COLORS.coralDark);
+    const tagW = 148;
+    const tagH = 34;
+    drawCard(ctx, W / 2 - tagW / 2, cy + 32, tagW, tagH, {
+      radius: 17,
+      fill: tagBg,
+      border: tagBorder,
+      borderWidth: 2,
+      shadow: null
+    });
+    ctx.font = '900 15px -apple-system, "PingFang SC", sans-serif';
+    ctx.fillStyle = tagFg;
+    ctx.fillText(buff.tag, W / 2, cy + 32 + tagH / 2 + 0.5);
+
+    // 超大俏皮夸夸标题（如「你真棒！护盾送给你！」）
+    ctx.font = '900 22px -apple-system, "PingFang SC", sans-serif';
+    ctx.fillStyle = COLORS.coralDark;
+    ctx.fillText(buff.title, W / 2, cy + 96, cw - 36);
+
+    // 本轮得分总结小字
+    ctx.font = '800 13px -apple-system, "PingFang SC", sans-serif';
+    ctx.fillStyle = '#B56E00';
+    ctx.fillText(`本轮狂揽 +${this.lastRoundGain} 分（当前总分 ${this.totalScore} 分）`, W / 2, cy + 126, cw - 36);
+
+    // 暖色效果说明大卡
+    const descBox = { x: cx + 20, y: cy + 148, w: cw - 40, h: 92 };
+    drawCard(ctx, descBox.x, descBox.y, descBox.w, descBox.h, {
+      radius: 16,
+      fill: '#FFF6DF',
+      border: '#F5D27E',
+      borderWidth: 2,
+      shadow: null
+    });
+    ctx.textAlign = 'left';
+    ctx.font = '800 14.5px -apple-system, "PingFang SC", sans-serif';
+    ctx.fillStyle = COLORS.textMain;
+    drawWrappedText(ctx, buff.desc, descBox.x + 16, descBox.y + 30, descBox.w - 32, 24);
+    ctx.restore();
+
+    // 底部确认收下按钮
+    const okRect = { x: cx + 22, y: cy + ch - 72, w: cw - 44, h: 52 };
+    drawCandyButton(ctx, okRect, {
+      label: `收下惊喜 · 冲第 ${this.roundNum + 1} 轮！`,
+      bg: COLORS.sun,
+      shadow: COLORS.sunDark,
+      textColor: '#4A2B00',
+      radius: 18,
+      fontSize: 17.5,
+      pressed: this.ui.isPressed('buff_accept')
+    });
+    this.ui.register('buff_accept', okRect, () => this.onAcceptBuffReward());
   }
 
   _renderGameOverModal(ctx, W, H) {
@@ -1981,6 +2768,93 @@ export class TimeTapGame {
     });
   }
 
+  _renderUpdateModal(ctx, W, H) {
+    this._drawModalBackdrop(ctx, W, H);
+    const cw = Math.min(326, W - 40);
+    const ch = 296;
+    const cx = (W - cw) / 2;
+    const cy = (H - ch) / 2;
+
+    drawCard(ctx, cx, cy, cw, ch, {
+      radius: 26,
+      fill: '#FFFDF8',
+      border: COLORS.coral,
+      borderWidth: 3,
+      shadow: 'rgba(54, 38, 26, 0.24)'
+    });
+
+    // 顶部暖金色星章
+    const badgeCx = W / 2;
+    const badgeCy = cy + 44;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(badgeCx, badgeCy, 24, 0, Math.PI * 2);
+    ctx.fillStyle = '#FFF3CC';
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = COLORS.starGold;
+    ctx.stroke();
+    ctx.restore();
+    drawStar(ctx, badgeCx, badgeCy, 13, true);
+
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '900 21px -apple-system, "PingFang SC", sans-serif';
+    ctx.fillStyle = COLORS.coralDark;
+    ctx.fillText('发现新版本', W / 2, cy + 90);
+
+    ctx.font = '600 14px -apple-system, "PingFang SC", sans-serif';
+    ctx.fillStyle = COLORS.textMain;
+    ctx.fillText('新版本已经准备就绪，立即重启体验！', W / 2, cy + 120);
+
+    // 存档保留安心提示条
+    const tipRect = { x: cx + 22, y: cy + 140, w: cw - 44, h: 34 };
+    drawCard(ctx, tipRect.x, tipRect.y, tipRect.w, tipRect.h, {
+      radius: 12,
+      fill: '#FFF6EB',
+      border: '#F2DEC6',
+      borderWidth: 1.5,
+      shadow: null
+    });
+    ctx.font = '700 12px -apple-system, "PingFang SC", sans-serif';
+    ctx.fillStyle = COLORS.textSub;
+    ctx.fillText('本地最高分与历史记录会自动保留', W / 2, tipRect.y + 17.5);
+    ctx.restore();
+
+    // 珊瑚红主按钮：立即更新
+    const confirmRect = { x: cx + 24, y: cy + 190, w: cw - 48, h: 48 };
+    drawCandyButton(ctx, confirmRect, {
+      label: '立即更新',
+      bg: COLORS.coral,
+      shadow: COLORS.coralDark,
+      radius: 18,
+      fontSize: 17,
+      pressed: this.ui.isPressed('update_now')
+    });
+    this.ui.register('update_now', confirmRect, () => {
+      this.audio.playClick();
+      this.modal = null;
+      this.platform.applyUpdate();
+    });
+
+    // 柔和次按钮：稍后再说
+    const laterRect = { x: cx + 64, y: cy + 250, w: cw - 128, h: 34 };
+    drawCandyButton(ctx, laterRect, {
+      label: '稍后再说',
+      bg: '#F3EAE0',
+      shadow: '#DFD2C3',
+      textColor: COLORS.textSub,
+      radius: 12,
+      fontSize: 13,
+      pressed: this.ui.isPressed('update_later')
+    });
+    this.ui.register('update_later', laterRect, () => {
+      this.audio.playClick();
+      this.modal = null;
+    });
+  }
+
   _renderSimAdOverlay(ctx, W, H) {
     this.ui.clear();
     ctx.save();
@@ -2066,6 +2940,43 @@ export class TimeTapGame {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('Banner 广告位', W / 2, y + 22);
+  }
+
+  _renderMilestoneBanner(ctx, W) {
+    const { text, life, maxLife } = this.milestoneBanner;
+    const fadeIn = Math.min(1, (maxLife - life) / 0.25);
+    const fadeOut = life < 0.4 ? life / 0.4 : 1;
+    const alpha = Math.max(0, Math.min(fadeIn, fadeOut));
+    const slideOffset = (1 - fadeIn) * -14;
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.font = '900 13px -apple-system, "PingFang SC", sans-serif';
+    const tw = ctx.measureText(text).width;
+    const pw = Math.min(W - 28, tw + 34);
+    const ph = 36;
+    const px = (W - pw) / 2;
+    const py = this.platform.safeTop + (this.toast.life > 0 ? 46 : 6) + slideOffset;
+
+    roundRect(ctx, px, py + 3, pw, ph, 18);
+    ctx.fillStyle = 'rgba(181, 110, 0, 0.26)';
+    ctx.fill();
+
+    const grad = ctx.createLinearGradient(px, py, px + pw, py);
+    grad.addColorStop(0, '#FFE066');
+    grad.addColorStop(1, '#FFB800');
+    roundRect(ctx, px, py, pw, ph, 18);
+    ctx.fillStyle = grad;
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#FFFDF5';
+    ctx.stroke();
+
+    ctx.fillStyle = '#4A2600';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, W / 2, py + ph / 2 + 0.5, pw - 20);
+    ctx.restore();
   }
 
   _renderToast(ctx, W) {
