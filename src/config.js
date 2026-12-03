@@ -6,7 +6,7 @@
 export const GAME_INFO = {
   name: '停准这一秒',
   subtitle: '手速与节奏大挑战 · 停准拿 100 分！',
-  version: '1.0.2',
+  version: '1.0.5',
   appId: 'wxd81d21a36ed0b6d0'
 };
 
@@ -14,14 +14,12 @@ export const CLOUD_SCORE_KEY = 'diandian_best_score';
 
 /**
  * 微信流量主广告配置
- * 开通流量主后：
- * 1. 将 rewardedVideoAdUnitId / bannerAdUnitId 替换为微信后台申请的真实广告位 ID
- * 2. 将 enableRealAds 改为 true
+ * 仅开启激励视频广告（看视频复活 + 看视频领道具大礼包），首页与历史记录底部保持清爽不放横幅。
  */
 export const AD_CONFIG = {
-  enableRealAds: false,
-  enableSimAdInPreview: false, // V1.0 过审干净模式：默认关闭模拟广告，走免费补给/免费复活；填写真实 adUnitId 并将 enableRealAds 设为 true 即切换微信流量主广告
-  rewardedVideoAdUnitId: '',
+  enableRealAds: true,
+  enableSimAdInPreview: false,
+  rewardedVideoAdUnitId: 'adunit-f83526fdd3dbb994',
   bannerAdUnitId: '',
   simDurationSec: 2.5,
   // 每次补给获得的道具大礼包
@@ -33,7 +31,7 @@ export const AD_CONFIG = {
 };
 
 /**
- * 新手初始赠送道具（跨局持久保留）
+ * 每局开局重置的初始道具数量（退出重进或新开一局均恢复此初始状态）
  */
 export const INITIAL_PROPS = {
   adjust10: 3,
@@ -50,9 +48,74 @@ export const JUDGE_CONFIG = {
   star1Cs: 50,                   // 误差 <= 0.50 秒 -> 1星（+10分）
   pointsByStars: [0, 10, 50, 100],
   failOverCs: 50,                // 停表瞬间误差 > 0.50 秒 -> 直接失败淘汰（不可用微调道具救）
-  maxRevivesPerRun: 1,           // 每局限 1 次复活继续冲分
+  shieldFailOverCs: 70,          // 护盾 Buff 生效时，容错放宽到 ±0.70 秒
+  magnetSnapCs: 5,               // 磁力吸盘 Buff 生效时，误差 <= 0.05 秒自动吸进 0.00
+  goldenRoundInterval: 3,        // 第 3、6、9、12… 轮固定为黄金翻倍轮（得分 ×2）
+  maxRevivesPerRun: 1,           // 每局限 1 次看视频复活继续冲分
+  maxPropRefillsPerRun: 1,       // 每局限 1 次看视频领取道具大礼包
   slowFactor: 0.5                // 蜗牛慢放倍率
 };
+
+/**
+ * 完美连击暴击加分（连续打进 <= 0.10 秒即可续上连击）
+ */
+export const COMBO_CONFIG = {
+  maxDiffCs: 10,
+  bonusByStreak: {
+    2: 20,
+    3: 30,
+    4: 40,
+    5: 50
+  },
+  maxBonus: 50
+};
+
+/**
+ * 黄金翻倍轮专属视觉主题
+ */
+export const GOLDEN_TIER = {
+  minRound: 3,
+  name: '黄金翻倍轮',
+  shellColor: '#F6B91A',
+  shellDark: '#C98300',
+  bellColor: '#FFF08A',
+  bgTint: '#FFF6D6'
+};
+
+/**
+ * 黄金翻倍轮通关惊喜 Buff 池（随机抽取 + 醒目俏皮夸夸文案）
+ */
+export const GOLDEN_BUFFS = [
+  {
+    type: 'shield',
+    tag: '🛡️ 护盾加持',
+    title: '你真棒！护盾送给你！',
+    desc: '下轮容错放宽到 ±0.70 秒护盾，手抖一下也稳稳接住！'
+  },
+  {
+    type: 'magnet',
+    tag: '🧲 磁力吸盘',
+    title: '吸溜！磁力护体生效！',
+    desc: '下轮停在目标 ±0.05 秒内直接自动吸进 0.00，白捡满分！'
+  },
+  {
+    type: 'gift_props',
+    tag: '🎁 闹钟投喂',
+    title: '手速太秀！闹钟送大礼！',
+    desc: '闹钟甘拜下风，本局免费送你：蜗牛×1、±0.10×1、±0.01×1！'
+  }
+];
+
+/**
+ * 单局实时俏皮段位捷报（跨过总分门槛时顶部滑出祝贺横幅）
+ */
+export const MILESTONE_TITLES = [
+  { score: 300, text: '🔥 300分达成！闹钟已经开始偷偷冒汗了！' },
+  { score: 600, text: '⚡ 600分突破！人类手速精华就是你！' },
+  { score: 1000, text: '👑 1000分封神！闹钟：求你慢点停吧！' },
+  { score: 1500, text: '🚀 1500分超神！0.00 时空掌控者降临！' },
+  { score: 2200, text: '💎 2200分传说！已超越地球人反应极限！' }
+];
 
 /**
  * 视觉调色板（亲子合家欢暖色马卡龙主题）
